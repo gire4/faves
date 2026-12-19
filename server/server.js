@@ -16,6 +16,8 @@
 //                    botão "Continuar com o Google" não aparece no site.
 //   BREVO_API_KEY    chave da Brevo para enviar os e-mails de recuperação de senha e verificação
 //                    (ou RESEND_API_KEY, da Resend). Junto vai MAIL_FROM, ex.: "Faves <voce@gmail.com>".
+//   MOD_OWNER        @ de quem é dono do site (vários separados por vírgula). O dono tem todas as
+//                    permissões de moderação e é o único que adiciona e remove moderadores.
 //   SITE_URL         endereço do site usado nos links dos e-mails quando o pedido não informa um
 //                    (ex.: https://gire4.github.io/faves/)
 //   PIX_KEY          chave Pix que recebe os cafés (CPF, CNPJ, e-mail, celular +55... ou aleatória)
@@ -438,7 +440,7 @@ const routes = {
 
   'GET /api/me': async (req, a) => {
     const s = await db.getState(a.user.id);
-    return [200, { user: publicUser(a.user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
+    return [200, { user: publicUser(a.user), mod: await modInfo(a.user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
   },
 
   'PUT /api/me': async (req, a) => {
@@ -715,8 +717,138 @@ routes['POST /api/comments'] = async (req, a) => {
 routes['DELETE /api/comments'] = async (req, a, url) => {
   const c = await db.commentById(Number(url.searchParams.get('id')) || 0);
   if (!c) return [204, undefined];
-  if (Number(c.author_id) !== a.user.id && c.review_user !== a.user.username_lc) throw new HttpError(403, 'Você só pode apagar os seus comentários ou os da sua avaliação.');
+  if (Number(c.author_id) !== a.user.id && c.review_user !== a.user.username_lc && !(await can(a.user, 'comments'))) throw new HttpError(403, 'Você só pode apagar os seus comentários ou os da sua avaliação.');
   await db.delComment(c.id);
+  return [204, undefined];
+};
+
+// ---------- moderação ----------
+// MOD_OWNER: @ (ou vários, separados por vírgula) de quem é dono do site. O dono tem todas as
+// permissões e é o único que adiciona, edita e remove moderadores.
+const PERMS = ['review', 'catalog', 'comments'];
+const SUB_CATS = ['jogo', 'filme', 'serie', 'anime', 'livro', 'manga', 'hq', 'musica'];
+const owners = () => new Set(str(process.env.MOD_OWNER).split(/[\s,;]+/).map(x => x.replace(/^@/, '').toLowerCase()).filter(Boolean));
+const cleanPerms = v => PERMS.filter(p => (Array.isArray(v) ? v : str(v).split(',')).includes(p));
+async function modInfo(u) {
+  if (owners().has(u.username_lc)) return { owner: true, perms: [...PERMS] };
+  const m = await db.modOf(u.id);
+  if (!m) return null;
+  const perms = cleanPerms(m.perms);
+  return perms.length ? { owner: false, perms } : null;
+}
+async function can(u, perm) { const m = await modInfo(u); return !!m && (perm === 'owner' ? m.owner : m.perms.includes(perm)); }
+async function need(a, perm) { if (!(await can(a.user, perm))) throw new HttpError(403, perm === 'owner' ? 'Só o dono do site pode mexer na equipe de moderação.' : 'Você não tem permissão para isso.'); }
+const clip = (v, n) => str(v).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
+function subFields(b) {
+  const c = str(b.c), t = clip(b.t, 120), y = str(b.y).replace(/\D/g, '').slice(0, 4), au = clip(b.b, 120);
+  const d = str(b.d).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000);
+  if (!SUB_CATS.includes(c)) throw new HttpError(400, 'Escolha uma categoria.');
+  if (!t) throw new HttpError(400, 'Informe o título.');
+  if (d.length < 20) throw new HttpError(400, 'A descrição precisa ter pelo menos 20 caracteres.');
+  if (y && (+y < 1800 || +y > new Date().getFullYear() + 5)) throw new HttpError(400, 'Ano inválido.');
+  return { c, t, y, au, d };
+}
+function cleanLink(v) {
+  const l = str(v).trim().slice(0, 500);
+  if (!l) return '';
+  try { const u = new URL(l); if (u.protocol === 'https:' || u.protocol === 'http:') return u.href; } catch { /* inválido */ }
+  throw new HttpError(400, 'O link precisa começar com https://');
+}
+const pubSub = (x, full) => ({ id: x.id, c: x.cat, t: x.title, y: x.year, b: x.author, d: x.descr, status: x.status, reason: x.reason, at: Number(x.created_at), rat: Number(x.reviewed_at) || 0,
+  ...(full ? { l: x.link, u: x.username || null, n: x.display_name || x.username || null, rev: x.reviewer || null } : {}) });
+let catCache = null;
+
+routes['POST /api/submissions'] = async (req, a) => {
+  if (limited('sub:' + a.user.id, 10, 3600e3)) throw new HttpError(429, 'Você enviou muitos pedidos seguidos. Tente de novo mais tarde.');
+  const b = await readJson(req), f = subFields(b), l = cleanLink(b.l);
+  if ((await db.pendingOf(a.user.id)) >= 20) throw new HttpError(429, 'Você já tem 20 pedidos esperando análise. Aguarde a resposta deles.');
+  const id = await db.addSub(a.user.id, f.c, f.t, f.y, f.au, f.d, l, Date.now());
+  return [201, { submission: pubSub(await db.subById(id)) }];
+};
+routes['GET /api/submissions/mine'] = async (req, a) => [200, { submissions: (await db.subsOf(a.user.id)).map(x => pubSub(x)) }];
+routes['GET /api/catalog'] = async () => {
+  if (!catCache || Date.now() - catCache.at > 60e3) catCache = { at: Date.now(), items: (await db.subs('approved', 2000)).map(x => pubSub(x)).map(({ status, reason, rat, ...x }) => x) };
+  return [200, { items: catCache.items }];
+};
+
+routes['GET /api/mod/overview'] = async (req, a) => {
+  const m = await modInfo(a.user);
+  if (!m) throw new HttpError(403, 'Você não faz parte da moderação.');
+  const counts = Object.fromEntries((await db.subCounts()).map(x => [x.status, Number(x.n)]));
+  return [200, { mod: m, counts, ownerConfigured: owners().size > 0 }];
+};
+routes['GET /api/mod/submissions'] = async (req, a, url) => {
+  const st = str(url.searchParams.get('status')) || 'pending';
+  if (!['pending', 'approved', 'rejected', 'removed'].includes(st)) throw new HttpError(400, 'Status inválido.');
+  await need(a, st === 'pending' || st === 'rejected' ? 'review' : 'catalog');
+  return [200, { submissions: (await db.subs(st, 300)).map(x => pubSub(x, true)) }];
+};
+routes['POST /api/mod/submissions/decide'] = async (req, a) => {
+  const b = await readJson(req), x = await db.subById(Number(b.id) || 0);
+  if (!x) throw new HttpError(404, 'Esse pedido não existe mais.');
+  const act = str(b.action), reason = clip(b.reason, 300);
+  if (act === 'approve' || act === 'reject') {
+    await need(a, 'review');
+    if (x.status !== 'pending') throw new HttpError(409, 'Esse pedido já foi analisado por outra pessoa.');
+    if (act === 'reject' && !reason) throw new HttpError(400, 'Escreva o motivo da recusa. Quem enviou vai ver.');
+    if (act === 'approve' && b.edit) { const f = subFields(b.edit); await db.editSub(x.id, f.c, f.t, f.y, f.au, f.d); }
+    await db.decideSub(x.id, act === 'approve' ? 'approved' : 'rejected', reason, a.user.id, Date.now());
+  } else if (act === 'edit') {
+    await need(a, 'catalog');
+    if (x.status !== 'approved') throw new HttpError(409, 'Só dá para editar obras que já estão no catálogo.');
+    const f = subFields(b.edit || {}); await db.editSub(x.id, f.c, f.t, f.y, f.au, f.d);
+  } else if (act === 'remove' || act === 'restore') {
+    await need(a, 'catalog');
+    if (act === 'remove' && x.status !== 'approved') throw new HttpError(409, 'Essa obra não está no catálogo.');
+    if (act === 'restore' && x.status !== 'removed') throw new HttpError(409, 'Essa obra não foi removida.');
+    if (act === 'remove' && !reason) throw new HttpError(400, 'Escreva o motivo da remoção.');
+    await db.decideSub(x.id, act === 'remove' ? 'removed' : 'approved', act === 'remove' ? reason : '', a.user.id, Date.now());
+  } else throw new HttpError(400, 'Ação inválida.');
+  catCache = null;
+  return [200, { submission: pubSub(await db.subById(x.id), true) }];
+};
+routes['GET /api/mod/comments'] = async (req, a) => {
+  await need(a, 'comments');
+  return [200, { comments: (await db.recentComments(200)).map(c => ({ id: c.id, t: c.body, at: Number(c.created_at), u: c.username, n: c.display_name || c.username, ru: c.review_user, rk: c.review_key })) }];
+};
+
+// equipe: só o dono
+async function previewUser(u) {
+  const s = await db.getState(u.id);
+  let lib = 0;
+  try { const d = s ? JSON.parse(s.data) : null; lib = d && d.lib ? Object.keys(d.lib).length : 0; } catch { /* estado inválido */ }
+  const m = await db.modOf(u.id);
+  return { username: u.username, displayName: u.display_name || u.username, createdAt: Number(u.created_at), emailVerified: Number(u.email_verified) === 1, library: lib,
+    owner: owners().has(u.username_lc), perms: m ? cleanPerms(m.perms) : [] };
+}
+routes['GET /api/mod/user'] = async (req, a, url) => {
+  await need(a, 'owner');
+  const u = await db.userByHandle(cleanHandle(url.searchParams.get('u')));
+  if (!u) throw new HttpError(404, 'Não existe nenhum perfil com esse @.');
+  return [200, { user: await previewUser(u) }];
+};
+routes['GET /api/mod/team'] = async (req, a) => {
+  await need(a, 'owner');
+  return [200, { owners: [...owners()], team: (await db.mods()).map(m => ({ username: m.username, displayName: m.display_name || m.username, perms: cleanPerms(m.perms), since: Number(m.created_at) })) }];
+};
+routes['POST /api/mod/team'] = async (req, a) => {
+  await need(a, 'owner');
+  const b = await readJson(req), h = cleanHandle(b.username), perms = cleanPerms(b.perms);
+  const u = await db.userByHandle(h);
+  if (!u) throw new HttpError(404, 'Não existe nenhum perfil com esse @.');
+  // confirmação: o dono precisa digitar de novo o @ exato da pessoa
+  if (cleanHandle(b.confirm) !== u.username_lc) throw new HttpError(400, 'O @ digitado na confirmação não confere. Ninguém foi adicionado.');
+  if (owners().has(u.username_lc)) throw new HttpError(400, 'Essa pessoa já é dona do site e tem todas as permissões.');
+  if (!perms.length) throw new HttpError(400, 'Escolha pelo menos uma permissão.');
+  const had = await db.modOf(u.id);
+  if (had && b.add) throw new HttpError(409, 'Essa pessoa já é moderadora. Edite as permissões dela na lista.');
+  await db.setMod(u.id, perms.join(','), a.user.id, Date.now());
+  return [200, { user: await previewUser(u) }];
+};
+routes['DELETE /api/mod/team'] = async (req, a, url) => {
+  await need(a, 'owner');
+  const u = await db.userByHandle(cleanHandle(url.searchParams.get('u')));
+  if (u) await db.delMod(u.id);
   return [204, undefined];
 };
 export function _clearFeedCache() { feedCache = null; }
@@ -732,7 +864,7 @@ async function serveAvatar(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]), 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
-const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item']);
+const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item', 'GET /api/catalog']);
 
 // ---------- arquivos do site ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp' };

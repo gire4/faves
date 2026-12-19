@@ -43,5 +43,7 @@ services:
         sync: false
       - key: MAIL_FROM
         sync: false
+      - key: MOD_OWNER
+        sync: false
       - key: SITE_URL
         value: https://gire4.github.io/faves/
