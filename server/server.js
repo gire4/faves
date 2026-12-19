@@ -33,6 +33,7 @@ import { promisify } from 'node:util';
 import { openStore } from './store.js';
 import { makeTmdb } from './tmdb.js';
 import { makeGames, GENEROS } from './games.js';
+import { makeBooks, GENEROS_LIVRO } from './books.js';
 import { makeMailer, resetMail, verifyMail } from './mail.js';
 import { screen } from './automod.js';
 import { makeCovers, cleanCover } from './covers.js';
@@ -177,6 +178,12 @@ async function tmdbCall(req, fn) {
 }
 const COVERS_LATE = () => makeCovers({ tmdb: TMDB, games: GAMES, anilistBase: process.env.ANILIST_BASE || undefined, olBase: process.env.OPENLIBRARY_BASE || undefined, itunesBase: process.env.ITUNES_BASE || undefined });
 const GAMES = makeGames({ igdbId: process.env.IGDB_CLIENT_ID, igdbSecret: process.env.IGDB_CLIENT_SECRET, rawgKey: process.env.RAWG_KEY, igdbBase: process.env.IGDB_BASE || undefined, twitchBase: process.env.TWITCH_BASE || undefined, rawgBase: process.env.RAWG_BASE || undefined });
+const BOOKS = makeBooks({ olBase: process.env.OPENLIBRARY_BASE || undefined });
+async function booksCall(req, fn) {
+  if (limited('books:' + ip(req), 120, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
+  try { return [200, await fn()]; }
+  catch (e) { if (e instanceof HttpError) throw e; console.error('Livros:', e.message); throw new HttpError(502, 'A Open Library não respondeu agora. Tente de novo.'); }
+}
 async function gamesCall(req, fn) {
   if (!GAMES.on) throw new HttpError(503, 'A busca de jogos ainda não está configurada no servidor.');
   if (limited('games:' + ip(req), 120, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
@@ -354,7 +361,7 @@ const routes = {
   },
 
   // o site pergunta o que está ligado (hoje: só o ID de cliente do Google, que é público)
-  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on, games: GAMES.src, mail: MAIL.on }],
+  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on, games: GAMES.src, books: BOOKS.on, mail: MAIL.on }],
   'GET /api/tmdb/search': async (req, a, url) => {
     const q = str(url.searchParams.get('q')).trim().slice(0, 100);
     if (q.length < 2) throw new HttpError(400, 'Digite pelo menos 2 letras.');
@@ -373,6 +380,20 @@ const routes = {
     if (genre && !GENEROS[genre]) throw new HttpError(400, 'Gênero inválido.');
     const per = Math.min(Math.max(parseInt(sp.get('per'), 10) || 30, 1), 40);
     return gamesCall(req, () => GAMES.list({ q, genre, year, sort, page: Math.min(pageNum(sp.get('page')), 100), per }));
+  },
+  'GET /api/books/list': async (req, a, url) => {
+    const sp = url.searchParams, kind = str(sp.get('kind')) || 'livro', q = str(sp.get('q')).trim().slice(0, 100), year = str(sp.get('year')), sort = str(sp.get('sort')) || 'pop', genre = str(sp.get('genre'));
+    if (!['livro', 'hq'].includes(kind)) throw new HttpError(400, 'Tipo inválido.');
+    if (year && !/^(1[5-9]|20)\d{2}s?$/.test(year)) throw new HttpError(400, 'Ano inválido.');
+    if (!['pop', 'new', 'old', 'top', 'trend'].includes(sort)) throw new HttpError(400, 'Ordem inválida.');
+    if (genre && !GENEROS_LIVRO[genre]) throw new HttpError(400, 'Gênero inválido.');
+    const per = Math.min(Math.max(parseInt(sp.get('per'), 10) || 30, 1), 40);
+    return booksCall(req, () => BOOKS.list({ kind, q, genre, year, sort, page: Math.min(pageNum(sp.get('page')), 100), per }));
+  },
+  'GET /api/books/item': async (req, a, url) => {
+    const id = str(url.searchParams.get('id'));
+    if (!/^olh?:OL\d{1,10}W$/.test(id)) throw new HttpError(400, 'Livro inválido.');
+    return booksCall(req, async () => { const b = await BOOKS.item(id); if (!b) throw new HttpError(404, 'Livro não encontrado.'); return b; });
   },
   'GET /api/games/item': async (req, a, url) => {
     const id = str(url.searchParams.get('id'));
@@ -966,7 +987,7 @@ async function serveAvatar(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]), 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
-const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item', 'GET /api/catalog']);
+const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item', 'GET /api/books/list', 'GET /api/books/item', 'GET /api/catalog']);
 
 // ---------- arquivos do site ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp' };
