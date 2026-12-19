@@ -440,8 +440,9 @@ async function getFeed() {
   return feedCache;
 }
 const avTag = av => crypto.createHash('sha1').update(av).digest('base64url').slice(0, 10);
+const PEOPLE_MAX = 40;
 export function buildFeed(rows) {
-  const ev = [], users = {}, cat = {}, likes = {};
+  const ev = [], users = {}, cat = {}, likes = {}, people = [];
   for (const row of rows) {
     let d; try { d = obj(JSON.parse(row.data)); } catch { d = null; }
     if (!d) continue;
@@ -476,6 +477,9 @@ export function buildFeed(rows) {
       if (!okId(id) || !obj(l) || l.s !== 'done' || !DAY_RE.test(str(l.d)) || logged.has(id) || revDays.has(id + '|' + l.d)) continue;
       mine.push({ t: 'log', id, ts: Date.parse(l.d + 'T12:00:00Z'), r: Math.max(0, Math.min(5, l.r | 0)), d: l.d });
     }
+    const pf = obj(d.pf) || {}, av = str(pf.av);
+    users[h] = { n: row.display_name || row.username, h: row.username, av: AVATAR_RE.test(av) ? avTag(av) : GIF_RE.test(av) ? av : '' };
+    people.push({ u: h, a: mine.length, o: Object.keys(lib).length });
     if (!mine.length) continue;
     mine.sort((a, b) => b.ts - a.ts);
     for (const e of mine.slice(0, 60)) {
@@ -483,15 +487,15 @@ export function buildFeed(rows) {
       const c = cats.get(e.id);
       if (c && !cat[e.id]) cat[e.id] = { id: c.id, t: c.t, y: c.y, p: c.p, h: c.h, b: c.b, g: c.g };
     }
-    const pf = obj(d.pf) || {}, av = str(pf.av);
-    users[h] = { n: row.display_name || row.username, h: row.username, av: AVATAR_RE.test(av) ? avTag(av) : GIF_RE.test(av) ? av : '' };
   }
   ev.sort((a, b) => b.ts - a.ts);
   const out = ev.slice(0, FEED_MAX);
   for (const e of out) if (e.t === 'review') e.n = likes['@' + e.u + ':' + e.k] || 0;
-  const used = new Set(out.map(e => e.u)), ids = new Set(out.map(e => e.id));
+  /* perfis para sugerir: os mais ativos e com estante maior, mesmo sem atividade recente */
+  const pp = people.sort((a, b) => b.a - a.a || b.o - a.o).slice(0, PEOPLE_MAX);
+  const used = new Set([...out.map(e => e.u), ...pp.map(x => x.u)]), ids = new Set(out.map(e => e.id));
   feedLikes = likes;
-  return { events: out, users: Object.fromEntries(Object.entries(users).filter(([k]) => used.has(k))), cat: Object.values(cat).filter(c => ids.has(c.id)), at: Date.now() };
+  return { events: out, users: Object.fromEntries(Object.entries(users).filter(([k]) => used.has(k))), people: pp, cat: Object.values(cat).filter(c => ids.has(c.id)), at: Date.now() };
 }
 routes['GET /api/feed'] = async (req) => {
   if (limited('feed:' + ip(req), 60, 6e4)) throw new HttpError(429, 'Muitas consultas. Aguarde um pouco.');
