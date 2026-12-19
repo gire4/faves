@@ -50,7 +50,17 @@ CREATE TABLE IF NOT EXISTS comments (
   body TEXT NOT NULL,
   created_at BIGINT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS comments_review ON comments(review_user, review_key);`);
+CREATE INDEX IF NOT EXISTS comments_review ON comments(review_user, review_key);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS email_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  email TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, kind);`);
   const one = async (sql, args) => row((await pool.query(sql, args)).rows[0]);
   const run = (sql, args) => pool.query(sql, args);
   return {
@@ -75,7 +85,12 @@ CREATE INDEX IF NOT EXISTS comments_review ON comments(review_user, review_key);
     addSession: (h, uid, now, exp, dev) => run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, device, last_at) VALUES ($1,$2,$3,$4,$5,$3)', [h, uid, now, exp, dev || '']),
     touchSession: (h, now) => run('UPDATE sessions SET last_at = $2 WHERE token_hash = $1', [h, now]),
     sessionsOf: async uid => (await pool.query('SELECT token_hash, device, created_at, last_at, expires_at FROM sessions WHERE user_id = $1 ORDER BY last_at DESC', [uid])).rows.map(row),
-    setEmail: (e, id) => run('UPDATE users SET email = $1 WHERE id = $2', [e, id]),
+    setEmail: (e, id) => run('UPDATE users SET email = $1, email_verified = 0 WHERE id = $2', [e, id]),
+    setVerified: (id, v) => run('UPDATE users SET email_verified = $1 WHERE id = $2', [v ? 1 : 0, id]),
+    addToken: (h, uid, kind, email, now, exp) => run('INSERT INTO email_tokens (token_hash, user_id, kind, email, created_at, expires_at) VALUES ($1,$2,$3,$4,$5,$6)', [h, uid, kind, email, now, exp]),
+    token: h => one('SELECT * FROM email_tokens WHERE token_hash = $1', [h]),
+    delTokens: (uid, kind) => run('DELETE FROM email_tokens WHERE user_id = $1 AND kind = $2', [uid, kind]),
+    delExpiredTokens: now => run('DELETE FROM email_tokens WHERE expires_at < $1', [now]),
     delUser: id => run('DELETE FROM users WHERE id = $1', [id]),
     session: h => one('SELECT * FROM sessions WHERE token_hash = $1', [h]),
     delSession: h => run('DELETE FROM sessions WHERE token_hash = $1', [h]),
@@ -138,6 +153,17 @@ CREATE TABLE IF NOT EXISTS states (
   if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'google_sub'))
     db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_sub)');
+  if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'email_verified'))
+    db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0');
+  db.exec(`CREATE TABLE IF NOT EXISTS email_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  email TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, kind);`);
   if (!db.prepare('PRAGMA table_info(sessions)').all().some(c => c.name === 'device'))
     db.exec("ALTER TABLE sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''; ALTER TABLE sessions ADD COLUMN last_at INTEGER NOT NULL DEFAULT 0");
   const p = sql => db.prepare(sql);
@@ -161,7 +187,12 @@ CREATE TABLE IF NOT EXISTS states (
     addSession: p('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, device, last_at) VALUES (?1, ?2, ?3, ?4, ?5, ?3)'),
     touchSession: p('UPDATE sessions SET last_at = ? WHERE token_hash = ?'),
     sessionsOf: p('SELECT token_hash, device, created_at, last_at, expires_at FROM sessions WHERE user_id = ? ORDER BY last_at DESC'),
-    setEmail: p('UPDATE users SET email = ? WHERE id = ?'),
+    setEmail: p('UPDATE users SET email = ?, email_verified = 0 WHERE id = ?'),
+    setVerified: p('UPDATE users SET email_verified = ? WHERE id = ?'),
+    addToken: p('INSERT INTO email_tokens (token_hash, user_id, kind, email, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)'),
+    token: p('SELECT * FROM email_tokens WHERE token_hash = ?'),
+    delTokens: p('DELETE FROM email_tokens WHERE user_id = ? AND kind = ?'),
+    delExpiredTokens: p('DELETE FROM email_tokens WHERE expires_at < ?'),
     delUser: p('DELETE FROM users WHERE id = ?'),
     session: p('SELECT * FROM sessions WHERE token_hash = ?'),
     delSession: p('DELETE FROM sessions WHERE token_hash = ?'),
@@ -198,6 +229,11 @@ CREATE TABLE IF NOT EXISTS states (
     touchSession: async (h, now) => { s.touchSession.run(now, h); },
     sessionsOf: async uid => s.sessionsOf.all(uid).map(row),
     setEmail: async (e, id) => { s.setEmail.run(e, id); },
+    setVerified: async (id, v) => { s.setVerified.run(v ? 1 : 0, id); },
+    addToken: async (h, uid, kind, email, now, exp) => { s.addToken.run(h, uid, kind, email, now, exp); },
+    token: async h => row(s.token.get(h)),
+    delTokens: async (uid, kind) => { s.delTokens.run(uid, kind); },
+    delExpiredTokens: async now => { s.delExpiredTokens.run(now); },
     delUser: async id => { s.delUser.run(id); },
     session: async h => row(s.session.get(h)),
     delSession: async h => { s.delSession.run(h); },
