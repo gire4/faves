@@ -1353,10 +1353,12 @@ const alTxt=v=>String(v||'').replace(/<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,'')
 function alObj(m){const an=m.type==='ANIME',sd=m.startDate||{},y=sd.year||'',dt=y?`${y}-${String(sd.month||1).padStart(2,'0')}-${String(sd.day||1).padStart(2,'0')}`:'';
  const who=an?((m.studios||{}).nodes||[]).map(n=>n.name):((m.staff||{}).nodes||[]).map(n=>n.name&&n.name.full).filter(Boolean);
  const n=an?m.episodes:m.chapters,ts=n?`${n} ${an?(n>1?'episódios':'episódio'):(n>1?'capítulos':'capítulo')}`:'';
- return{t:(m.title&&(m.title.english||m.title.romaji||m.title.native))||'Sem título',y,g:(m.genres||[]).map(g=>ALG[g]).filter(Boolean).slice(0,3),p:(m.coverImage||{}).large||'',d:m.description?alTxt(m.description):'',c:who.slice(0,2),h:(an?'ala:':'alm:')+m.id,va:m.averageScore?Math.round(m.averageScore)/10:0,vc:m.popularity||0,r:dt,o:(m.title&&(m.title.romaji||m.title.native))||'',ts}}
+ return{t:(m.title&&(m.title.english||m.title.romaji||m.title.native))||'Sem título',y,g:(m.genres||[]).map(g=>ALG[g]).filter(Boolean).slice(0,3),p:(m.coverImage||{}).large||'',d:m.description?alTxt(m.description):'',c:who.slice(0,an?2:1),h:(an?'ala:':'alm:')+m.id,va:m.averageScore?Math.round(m.averageScore)/10:0,vc:m.popularity||0,r:dt,o:(m.title&&(m.title.romaji||m.title.native))||'',ts}}
 const alType=t=>t==='manga'?'MANGA':'ANIME';
 async function alPage(t,o){const yr=String(o.y||''),ym=yr.match(/^(\d{4})(s?)$/),v={page:o.page||1,per:o.per||30,type:alType(t),sort:o.q?['SEARCH_MATCH','POPULARITY_DESC']:[o.sort||'POPULARITY_DESC']};
  if(o.q)v.search=o.q;if(o.g&&ALGR[o.g])v.genre=ALGR[o.g];if(ym){const a=+ym[1],b=ym[2]?a+9:a;v.yg=(a-1)*10000+1231;v.yl=(b+1)*10000}
+ /* sem ano escolhido: ordem por data ignora obras sem data e as ainda não lançadas */
+ else if(/START_DATE/.test(v.sort[0])){const d=new Date();v.yg=10000000;v.yl=d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate()+1}
  const d=await alQ(`query($page:Int,$per:Int,$type:MediaType,$search:String,$sort:[MediaSort],$genre:String,$yg:FuzzyDateInt,$yl:FuzzyDateInt){Page(page:$page,perPage:$per){pageInfo{hasNextPage} media(type:$type,search:$search,sort:$sort,genre:$genre,startDate_greater:$yg,startDate_lesser:$yl,isAdult:false){${ALF}}}}`,v);
  return{more:d.Page.pageInfo.hasNextPage,l:d.Page.media.map(alObj)}}
 /* catálogo */
