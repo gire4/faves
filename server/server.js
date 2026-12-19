@@ -813,7 +813,8 @@ routes['GET /api/mod/overview'] = async (req, a) => {
 routes['GET /api/mod/submissions'] = async (req, a, url) => {
   const st = str(url.searchParams.get('status')) || 'pending';
   if (!['pending', 'approved', 'rejected', 'removed'].includes(st)) throw new HttpError(400, 'Status inválido.');
-  await need(a, st === 'pending' || st === 'rejected' ? 'review' : 'catalog');
+  if (st === 'approved') { if (!(await can(a.user, 'review')) && !(await can(a.user, 'catalog'))) throw new HttpError(403, 'Você não tem permissão para isso.'); }
+  else await need(a, st === 'pending' || st === 'rejected' ? 'review' : 'catalog');
   return [200, { submissions: (await db.subs(st, 300)).map(x => pubSub(x, true)) }];
 };
 routes['POST /api/mod/submissions/decide'] = async (req, a) => {
@@ -830,6 +831,12 @@ routes['POST /api/mod/submissions/decide'] = async (req, a) => {
     await db.decideSub(x.id, act === 'approve' ? 'approved' : 'rejected', reason, a.user.id, Date.now());
     const y = await db.subById(x.id);
     await notify(x.user_id, 'sub', { id: x.id, t: y.title, status: y.status, reason });
+  } else if (act === 'unapprove') {
+    // desfazer uma aprovação feita sem querer: a obra sai do catálogo e volta para a fila
+    await need(a, 'review');
+    if (x.status !== 'approved') throw new HttpError(409, 'Essa obra não está aprovada.');
+    await db.decideSub(x.id, 'pending', '', null, 0);
+    await notify(x.user_id, 'sub', { id: x.id, t: x.title, status: 'pending', reason: '' });
   } else if (act === 'edit') {
     await need(a, 'catalog');
     if (x.status !== 'approved') throw new HttpError(409, 'Só dá para editar obras que já estão no catálogo.');

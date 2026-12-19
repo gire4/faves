@@ -204,3 +204,17 @@ test('capas na aprovação e notificações para quem enviou e para quem recebe 
     assert.equal((await call('GET', '/api/notifications', null)).status, 401);
   } finally { ol.close(); }
 });
+
+test('aprovação feita sem querer pode ser desfeita e volta para a fila', async () => {
+  const dona = await signup('dona.site'), autora = await signup('outra'), leitor = await signup('chato');
+  const s = (await call('POST', '/api/submissions', { ...SUB, t: 'Aprovada sem querer' }, autora)).body.submission;
+  await call('POST', '/api/mod/submissions/decide', { id: s.id, action: 'approve' }, dona);
+  assert.ok((await call('GET', '/api/catalog')).body.items.some(x => x.id === s.id));
+  assert.equal((await call('POST', '/api/mod/submissions/decide', { id: s.id, action: 'unapprove' }, leitor)).status, 403);
+  assert.equal((await call('POST', '/api/mod/submissions/decide', { id: s.id, action: 'unapprove' }, dona)).status, 200);
+  assert.ok(!(await call('GET', '/api/catalog')).body.items.some(x => x.id === s.id));
+  assert.ok((await call('GET', '/api/mod/submissions', null, dona)).body.submissions.some(x => x.id === s.id));
+  assert.equal((await call('POST', '/api/mod/submissions/decide', { id: s.id, action: 'unapprove' }, dona)).status, 409);
+  const n = (await call('GET', '/api/notifications', null, autora)).body.items.find(x => x.kind === 'sub' && x.data.id === s.id);
+  assert.equal(n.data.status, 'pending');
+});
