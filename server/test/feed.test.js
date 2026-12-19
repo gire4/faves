@@ -45,7 +45,10 @@ test('atividade junta resenhas, registros e favoritos de todos os perfis, com cu
   assert.ok(!ev.some(e => e.x === 'demo'));
   assert.equal(f.body.users['ana.film'].h, 'ana.film');
   assert.ok(/^[A-Za-z0-9_-]{10}$/.test(f.body.users['ana.film'].av));
-  assert.equal(f.body.users.beto, undefined);
+  /* perfis sem atividade entram só como sugestão para seguir, depois dos ativos */
+  assert.equal(f.body.users.beto.h, 'beto');
+  assert.deepEqual(f.body.people.map(x => x.u), ['ana.film', 'beto']);
+  assert.ok(!ev.some(e => e.u === 'beto'));
   const raw = JSON.stringify(f.body);
   assert.ok(!raw.includes('segredo') && !raw.includes('base64') && !raw.includes('999'));
 

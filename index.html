@@ -302,7 +302,7 @@ select,input:not(.top input),textarea{background:var(--pn);border:1px solid var(
 .hr .rx{margin:4px 0 0}
 .hr .aed{padding:3px 10px;font-size:12px}
 @media(max-width:600px){.hrw{margin-left:0}}
-.wdb{display:grid;gap:6px}.wdb>label{font-size:.95em}.wdr{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.wdr input[type=date]{min-width:170px}.wdr input:disabled{opacity:.45}.btn.wdn.on{background:var(--ac);color:var(--onac);border-color:var(--ac)}.wdb.miss input,input.bad{border-color:#e5484d!important;box-shadow:0 0 0 3px #e5484d22}.wde{color:#e5484d;font-size:.85em}.mdt.wdr label{display:flex;gap:8px;align-items:center}.sgo{display:flex;align-items:center;gap:10px}.sgo a{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;border:1px solid var(--ln);background:var(--pn);color:var(--tx);transition:.15s}.sgo a:hover,.sgo a:focus-visible{background:var(--ac);border-color:var(--ac);color:var(--onac)}.sgo svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.vbc{margin:0 0 4px;font-size:13px}.vbc a{color:var(--ac)}.btn.rclr{padding:2px 10px;font-size:12px;margin-left:6px;vertical-align:middle}.grid.r1{grid-template-rows:auto;grid-auto-rows:0;row-gap:0;overflow:hidden;padding:8px 8px 0;margin:-8px -8px 0}.grid.r1>*{min-width:0}.grid.r1>[inert]{visibility:hidden}.epb{display:grid;gap:6px}.epr{display:flex;gap:16px;flex-wrap:wrap}.epf{display:flex;align-items:center;gap:8px}.epf input{width:84px;text-align:center}</style>
+.wdb{display:grid;gap:6px}.wdb>label{font-size:.95em}.wdr{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.wdr input[type=date]{min-width:170px}.wdr input:disabled{opacity:.45}.btn.wdn.on{background:var(--ac);color:var(--onac);border-color:var(--ac)}.wdb.miss input,input.bad{border-color:#e5484d!important;box-shadow:0 0 0 3px #e5484d22}.wde{color:#e5484d;font-size:.85em}.mdt.wdr label{display:flex;gap:8px;align-items:center}.sgo{display:flex;align-items:center;gap:10px}.sgo a{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;border:1px solid var(--ln);background:var(--pn);color:var(--tx);transition:.15s}.sgo a:hover,.sgo a:focus-visible{background:var(--ac);border-color:var(--ac);color:var(--onac)}.sgo svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.vbc{margin:0 0 4px;font-size:13px}.vbc a{color:var(--ac)}.btn.rclr{padding:2px 10px;font-size:12px;margin-left:6px;vertical-align:middle}.grid.r1{grid-template-rows:auto;grid-auto-rows:0;row-gap:0;overflow:hidden;padding:8px 8px 0;margin:-8px -8px 0}.grid.r1>*{min-width:0}.grid.r1>[inert]{visibility:hidden}.epb{display:grid;gap:6px}.epr{display:flex;gap:16px;flex-wrap:wrap}.epf{display:flex;align-items:center;gap:8px}.epf input{width:84px;text-align:center}.atmr{width:100%;margin-top:8px;justify-content:center;font-size:13px}</style>
 </head>
 <body>
 <div id="app"><nav class="sb"><div class="logo">faves<span>.</span></div><a href="#home" data-p="home">Descobrir</a><a href="#acervo" data-p="acervo">Catálogo</a><a href="#library" data-p="library">Biblioteca</a><a href="#atividade" data-p="atividade">Atividade</a><a href="#stats" data-p="stats">Estatísticas</a><a href="#shop" data-p="shop">Loja</a><a href="#cafe" data-p="cafe">Apoiar</a><button class="thb" id="thb" onclick="thTog()"></button><a href="#login" data-p="login" id="au">Entrar</a></nav>
@@ -1227,7 +1227,7 @@ function atvLoad(force){if(FD.busy||(!force&&FD.data&&Date.now()-FD.got<60000))r
   Object.entries(d.users&&typeof d.users==='object'?d.users:{}).forEach(([k,v])=>{const h=clean(k,20).replace(/[^a-z0-9._]/gi,'').toLowerCase();if(!h||!v)return;const av=String(v.av||'');us[h]={n:clean(v.n,40)||h,h,av:GIFH.test(av)?av:/^[A-Za-z0-9_-]{10}$/.test(av)&&API?API+'/api/avatar?u='+encodeURIComponent(h)+'&v='+av:''}});
   const ev=(Array.isArray(d.events)?d.events:[]).map(e=>{const id=rid(e&&e.id),u=String(e&&e.u||'').toLowerCase();if(!id||!us[u]||!/^(review|log|fav)$/.test(e.t))return null;
    return{t:e.t,id,u,ts:+e.ts||0,r:Math.max(0,Math.min(5,e.r|0)),x:typeof e.x==='string'?e.x.slice(0,1500):'',k:typeof e.k==='string'?e.k.slice(0,80):'',d:/^\d{4}-\d{2}-\d{2}$/.test(e.d||'')?e.d:'',e:e.e?1:0,n:Math.max(0,e.n|0),c:Math.max(0,e.c|0)}}).filter(Boolean);
-  FD.data={ev,us};FD.got=Date.now();FD.lk0={...(st.lk||{})}})
+  const pp=(Array.isArray(d.people)?d.people:[]).map(x=>({u:String(x&&x.u||'').toLowerCase(),a:Math.max(0,x&&x.a|0),o:Math.max(0,x&&x.o|0)})).filter(x=>us[x.u]);FD.data={ev,us,pp};FD.got=Date.now();FD.lk0={...(st.lk||{})}})
  .catch(e=>{FD.err=e.message||'Não foi possível carregar a atividade.'}).finally(()=>{FD.busy=0;if(/^#(atividade|i-|home$)/.test(location.hash)||!location.hash)render()})}
 const atvAgo=ts=>{const s=(Date.now()-ts)/1000;if(s<60)return'agora';if(s<3600)return'há '+Math.floor(s/60)+' min';if(s<86400)return'há '+Math.floor(s/3600)+' h';const d=Math.floor(s/86400);if(d<2)return'ontem';if(d<30)return'há '+d+' dias';const z=new Date(ts);return String(z.getDate()).padStart(2,'0')+'/'+String(z.getMonth()+1).padStart(2,'0')+'/'+z.getFullYear()};
 const atvMe=()=>SES?String(SES).toLowerCase():'';
@@ -1256,7 +1256,7 @@ function atvP(){atvLoad();
  const tabs=[['rec','Recentes'],['pop','Populares'],['fol','Seguindo']],tys=[['','Tudo'],['review','Resenhas'],['log','Registros'],['fav','Favoritos']];
  const wk=ev.filter(e=>now-e.ts<7*864e5),hot={};(wk.length?wk:ev).forEach(e=>hot[e.id]=(hot[e.id]||0)+1);
  const hotL=Object.keys(hot).sort((a,b)=>hot[b]-hot[a]).slice(0,6),act={};ev.forEach(e=>act[e.u]=(act[e.u]||0)+1);
- const ppl=Object.keys(act).filter(h=>h!==atvMe()).sort((a,b)=>act[b]-act[a]).slice(0,6);
+
  const empty=FD.tab==='fol'&&!fol.size?'Você ainda não segue ninguém. Siga perfis ao lado ou pela busca.':FD.tab==='pop'?'Ainda não há resenhas para mostrar aqui.':'Nenhuma atividade com esses filtros.';
  return`${head}<div class="atg"><div class="atmn">
  <div class="atbar"><div class="segt" role="tablist">${tabs.map(([k,t])=>`<button role="tab" aria-selected="${FD.tab===k}" class="${FD.tab===k?'on':''}" onclick="FD.tab='${k}';FD.n=30;render()">${t}</button>`).join('')}</div>
@@ -1266,7 +1266,7 @@ function atvP(){atvLoad();
  <div class="atl">${L.slice(0,FD.n).map(atvRow).join('')||`<div class="pn"><div class="em">${empty}</div></div>`}</div>
  ${L.length>FD.n?`<p style="text-align:center"><button class="btn" onclick="FD.n+=30;render()">Ver mais</button></p>`:''}</div>
  <aside class="atsd">${hotL.length?`<section class="pn"><b class="ats">Em alta na comunidade</b><div class="ath6">${hotL.map(i=>`<a href="#i-${i}" title="${E(I[i].t)}">${cv(i)}</a>`).join('')}</div></section>`:''}
- ${ppl.length?`<section class="pn"><b class="ats">Perfis ativos</b>${ppl.map(h=>{const x=us[h],f=fol.has(h);return`<div class="atp"><a href="#u-@${E(h)}">${atvAv(x)}<span class="tpt"><span>${E(x.n)}</span><small>@${E(x.h)} · ${act[h]} ${act[h]===1?'atividade':'atividades'}</small></span></a>${SES?`<button class="btn ${f?'':'ac'}" onclick="atvFollow('${E(h)}')">${f?'Seguindo':'Seguir'}</button>`:''}</div>`}).join('')}</section>`:''}
+ ${atvSide(us,fol,act)}
  <p class="mu" style="font-size:12px;margin:4px 2px"><button class="btn" onclick="atvLoad(1);toast('Atualizando…')">↻ Atualizar</button></p></aside></div>`}
 
 /* ===== Avaliação aberta (#r-usuario~chave): resenha completa + comentários ===== */
@@ -1413,6 +1413,14 @@ function tpLive(){clearTimeout(TPLT);if(!TP)return;const c=TP.c,q=TP.q.trim(),k=
  if(al&&typeof alPage!=='function')return;
  TPX[k]='…';tpRes();TPLT=setTimeout(async()=>{try{TPX[k]=al?(await alPage(c,q?{q,sort:'POPULARITY_DESC',per:30}:{sort:'POPULARITY_DESC',per:40})).l:(await tmGet(`search?type=${c==='serie'?'tv':'movie'}&q=${encodeURIComponent(q)}`)).results.map(rowsToObj)}
   catch(e){TPX[k]=e.s===503?[]:e.message}if(TP&&TP.c===c)tpRes()},q?350:0)}
+
+/* Atividade: coluna com quem você segue e sugestões de perfis */
+function atvPRow(h,x,sub,f){return`<div class="atp"><a href="#u-@${E(h)}">${atvAv(x)}<span class="tpt"><span>${E(x.n)}</span><small>@${E(x.h||h)}${sub?' · '+sub:''}</small></span></a>${SES?`<button class="btn ${f?'':'ac'}" onclick="atvFollow('${E(h)}')" aria-label="${f?'Deixar de seguir':'Seguir'} ${E(x.n)}">${f?'Seguindo':'Seguir'}</button>`:''}</div>`}
+function atvSide(us,fol,act){const me=atvMe(),n=k=>`${k} ${k===1?'atividade':'atividades'}`;
+ const fl=st.fol.filter(k=>typeof k==='string'&&k[0]==='@').map(k=>{const h=k.slice(1).toLowerCase(),x=us[h]||(U[k]?{n:U[k].n,h:U[k].h||h,av:U[k].pf&&U[k].pf.av||''}:{n:h,h,av:''});return{h,x}});
+ const FN=FD.fn||8,seg=`<section class="pn"><b class="ats">Seguindo${fl.length?` <small class="mu">${fl.length}</small>`:''}</b>${fl.length?fl.slice(0,FN).map(({h,x})=>atvPRow(h,x,act[h]?n(act[h]):'',1)).join('')+(fl.length>FN?`<button class="btn atmr" onclick="FD.fn=${FN+20};render()">Ver mais ${fl.length-FN}</button>`:''):`<p class="mu" style="margin:6px 0 0;font-size:13px">${SES?'Você ainda não segue ninguém. Comece pelas sugestões abaixo.':'Entre na sua conta para seguir perfis.'}</p>`}</section>`;
+ const sg=(FD.data.pp||[]).filter(p=>p.u!==me&&!fol.has(p.u)).slice(0,6),sug=`<section class="pn"><b class="ats">Sugestões para seguir</b>${sg.length?sg.map(p=>atvPRow(p.u,us[p.u],p.a?n(p.a):p.o?`${p.o} ${p.o===1?'obra':'obras'} na estante`:'perfil novo',0)).join(''):`<p class="mu" style="margin:6px 0 0;font-size:13px">Sem sugestões no momento. Procure perfis pela busca.</p>`}</section>`;
+ return seg+sug}
 </script>
 </body>
 </html>
