@@ -35,6 +35,7 @@ import { makeTmdb } from './tmdb.js';
 import { makeGames, GENEROS } from './games.js';
 import { makeMailer, resetMail, verifyMail } from './mail.js';
 import { screen } from './automod.js';
+import { makeCovers, cleanCover } from './covers.js';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -174,6 +175,7 @@ async function tmdbCall(req, fn) {
   try { return [200, await fn()]; }
   catch (e) { if (e instanceof HttpError) throw e; console.error('TMDB:', e.message); throw new HttpError(502, 'O TMDB não respondeu agora. Tente de novo.'); }
 }
+const COVERS_LATE = () => makeCovers({ tmdb: TMDB, games: GAMES, anilistBase: process.env.ANILIST_BASE || undefined, olBase: process.env.OPENLIBRARY_BASE || undefined, itunesBase: process.env.ITUNES_BASE || undefined });
 const GAMES = makeGames({ igdbId: process.env.IGDB_CLIENT_ID, igdbSecret: process.env.IGDB_CLIENT_SECRET, rawgKey: process.env.RAWG_KEY, igdbBase: process.env.IGDB_BASE || undefined, twitchBase: process.env.TWITCH_BASE || undefined, rawgBase: process.env.RAWG_BASE || undefined });
 async function gamesCall(req, fn) {
   if (!GAMES.on) throw new HttpError(503, 'A busca de jogos ainda não está configurada no servidor.');
@@ -725,6 +727,7 @@ routes['POST /api/comments'] = async (req, a) => {
   if (sc.action === 'block') throw new HttpError(400, 'Seu comentário não foi publicado: ' + sc.reasons.join(', ') + '.');
   lastComment.set(a.user.id, { t: text.toLowerCase(), at: now });
   const held = sc.action === 'review', id = await db.addComment(f.u.username_lc, str(b.k), a.user.id, text, now, held ? 'held' : 'ok', sc.reasons.join(', '));
+  if (!held && f.u.id !== a.user.id) await notify(f.u.id, 'comment', { u: a.user.username, n: a.user.display_name || a.user.username, ru: f.u.username_lc, rk: str(b.k), x: excerpt(text) });
   const s = await db.getState(a.user.id);
   return [201, { held, comment: pubComment({ id, body: text, created_at: now, username: a.user.username, display_name: a.user.display_name, data: s ? s.data : '', status: held ? 'held' : 'ok' }) }];
 };
@@ -768,9 +771,24 @@ function cleanLink(v) {
   try { const u = new URL(l); if (u.protocol === 'https:' || u.protocol === 'http:') return u.href; } catch { /* inválido */ }
   throw new HttpError(400, 'O link precisa começar com https://');
 }
-const pubSub = (x, full) => ({ id: x.id, c: x.cat, t: x.title, y: x.year, b: x.author, d: x.descr, status: x.status, reason: x.reason, at: Number(x.created_at), rat: Number(x.reviewed_at) || 0,
+const pubSub = (x, full) => ({ id: x.id, c: x.cat, t: x.title, y: x.year, b: x.author, d: x.descr, p: x.cover || '', status: x.status, reason: x.reason, at: Number(x.created_at), rat: Number(x.reviewed_at) || 0,
   ...(full ? { l: x.link, u: x.username || null, n: x.display_name || x.username || null, rev: x.reviewer || null } : {}) });
-let catCache = null;
+let catCache = null, COVERS = null;
+// notificações: cada perfil recebe as da própria rede (comentários, respostas da moderação)
+const notify = (uid, kind, data) => (uid ? db.addNote(uid, kind, JSON.stringify(data), Date.now()).catch(e => console.error(hideUrls(e && e.stack || e))) : Promise.resolve());
+const excerpt = t => { t = str(t).replace(/\s+/g, ' ').trim(); return t.length > 120 ? t.slice(0, 117) + '…' : t; };
+routes['GET /api/notifications'] = async (req, a) => [200, { items: (await db.notes(a.user.id)).map(n => { let d = {}; try { d = JSON.parse(n.data); } catch { d = {}; } return { id: n.id, kind: n.kind, data: d, at: Number(n.created_at), read: Number(n.read) === 1 }; }), unread: await db.unread(a.user.id) }];
+routes['POST /api/notifications/read'] = async (req, a) => { const b = await readJson(req); await db.readNotes(a.user.id, Number(b.id) || 0); return [200, { unread: await db.unread(a.user.id) }]; };
+routes['GET /api/mod/covers'] = async (req, a, url) => {
+  if (!(await can(a.user, 'review')) && !(await can(a.user, 'catalog'))) throw new HttpError(403, 'Você não tem permissão para isso.');
+  if (limited('covers:' + a.user.id, 60, 6e4)) throw new HttpError(429, 'Muitas buscas seguidas. Aguarde um pouco.');
+  const x = await db.subById(Number(url.searchParams.get('id')) || 0);
+  if (!x) throw new HttpError(404, 'Esse pedido não existe mais.');
+  const q = clip(url.searchParams.get('q'), 100) || x.title;
+  COVERS = COVERS || COVERS_LATE();
+  return [200, await COVERS.find(str(url.searchParams.get('c')) || x.cat, q, str(url.searchParams.get('y')) || x.year)];
+};
+function setCoverFrom(b) { if (b.cover === undefined) return undefined; try { return cleanCover(b.cover); } catch (e) { throw new HttpError(400, e.message); } }
 
 routes['POST /api/submissions'] = async (req, a) => {
   if (limited('sub:' + a.user.id, 10, 3600e3)) throw new HttpError(429, 'Você enviou muitos pedidos seguidos. Tente de novo mais tarde.');
@@ -806,18 +824,24 @@ routes['POST /api/mod/submissions/decide'] = async (req, a) => {
     await need(a, 'review');
     if (x.status !== 'pending') throw new HttpError(409, 'Esse pedido já foi analisado por outra pessoa.');
     if (act === 'reject' && !reason) throw new HttpError(400, 'Escreva o motivo da recusa. Quem enviou vai ver.');
+    const cv = act === 'approve' ? setCoverFrom(b) : undefined;
     if (act === 'approve' && b.edit) { const f = subFields(b.edit); await db.editSub(x.id, f.c, f.t, f.y, f.au, f.d); }
+    if (cv !== undefined) await db.setCover(x.id, cv);
     await db.decideSub(x.id, act === 'approve' ? 'approved' : 'rejected', reason, a.user.id, Date.now());
+    const y = await db.subById(x.id);
+    await notify(x.user_id, 'sub', { id: x.id, t: y.title, status: y.status, reason });
   } else if (act === 'edit') {
     await need(a, 'catalog');
     if (x.status !== 'approved') throw new HttpError(409, 'Só dá para editar obras que já estão no catálogo.');
-    const f = subFields(b.edit || {}); await db.editSub(x.id, f.c, f.t, f.y, f.au, f.d);
+    const cv = setCoverFrom(b), f = subFields(b.edit || {}); await db.editSub(x.id, f.c, f.t, f.y, f.au, f.d);
+    if (cv !== undefined) await db.setCover(x.id, cv);
   } else if (act === 'remove' || act === 'restore') {
     await need(a, 'catalog');
     if (act === 'remove' && x.status !== 'approved') throw new HttpError(409, 'Essa obra não está no catálogo.');
     if (act === 'restore' && x.status !== 'removed') throw new HttpError(409, 'Essa obra não foi removida.');
     if (act === 'remove' && !reason) throw new HttpError(400, 'Escreva o motivo da remoção.');
     await db.decideSub(x.id, act === 'remove' ? 'removed' : 'approved', act === 'remove' ? reason : '', a.user.id, Date.now());
+    await notify(x.user_id, 'sub', { id: x.id, t: x.title, status: act === 'remove' ? 'removed' : 'approved', reason: act === 'remove' ? reason : '' });
   } else throw new HttpError(400, 'Ação inválida.');
   catCache = null;
   return [200, { submission: pubSub(await db.subById(x.id), true) }];
@@ -887,6 +911,7 @@ async function screenReviews(u, data, now) {
       const sc = screen(t);
       if (sc.action === 'ok') { if (f) { await db.delFlag(ulc, k); changed = true; } continue; }
       await db.putFlag(ulc, k, h, 'held', sc.reasons.join(', '), t.slice(0, 600), str(id).slice(0, 80), now);
+      await notify(u.id, 'mod', { what: 'review_held', ru: ulc, rk: k, x: excerpt(t), why: sc.reasons.join(', ') });
       flags.set(k, { status: 'held', hash: h }); changed = true;
     }
   }
@@ -908,10 +933,15 @@ routes['POST /api/mod/queue'] = async (req, a) => {
     const c = await db.commentById(Number(b.id) || 0);
     if (!c) throw new HttpError(404, 'Esse comentário não existe mais.');
     if (act === 'approve') await db.setCommentStatus(c.id, 'ok'); else await db.delComment(c.id);
+    const au = await db.userById(Number(c.author_id)), owner = await db.userByHandle(c.review_user);
+    await notify(au && au.id, 'mod', { what: act === 'approve' ? 'comment_ok' : 'comment_removed', ru: c.review_user, rk: c.review_key, x: excerpt(c.body) });
+    if (act === 'approve' && owner && au && owner.id !== au.id) await notify(owner.id, 'comment', { u: au.username, n: au.display_name || au.username, ru: c.review_user, rk: c.review_key, x: excerpt(c.body) });
   } else if (b.type === 'review') {
     const f = await db.flag(cleanHandle(b.ru), str(b.rk));
     if (!f) throw new HttpError(404, 'Essa resenha não está mais na fila.');
     await db.setFlag(f.review_user, f.review_key, act === 'approve' ? 'ok' : 'removed', a.user.id);
+    const owner = await db.userByHandle(f.review_user);
+    await notify(owner && owner.id, 'mod', { what: act === 'approve' ? 'review_ok' : 'review_removed', ru: f.review_user, rk: f.review_key, x: excerpt(f.excerpt) });
   } else throw new HttpError(400, 'Tipo inválido.');
   feedCache = null;
   return [200, { ok: true }];

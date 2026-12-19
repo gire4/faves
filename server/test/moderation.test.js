@@ -169,3 +169,38 @@ test('triagem automática: resenha e comentário duvidosos esperam a moderação
   assert.equal((await call('GET', `/api/review?u=outra&k=${k1}`)).status, 404);
   assert.equal((await call('GET', '/api/mod/queue', null, mod)).body.reviews.length, 0);
 });
+
+test('capas na aprovação e notificações para quem enviou e para quem recebe comentário', async () => {
+  const http = await import('node:http');
+  const ol = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ docs: [{ title: 'Outro', first_publish_year: 1950, cover_i: 1 }, { title: 'Livro Capa', first_publish_year: 1990, cover_i: 77 }, { title: 'Sem capa' }] })); });
+  await new Promise(r => ol.listen(0, r));
+  process.env.OPENLIBRARY_BASE = `http://127.0.0.1:${ol.address().port}`;
+  try {
+    const dona = await signup('dona.site'), autora = await signup('outra'), leitor = await signup('chato');
+    const s = (await call('POST', '/api/submissions', { ...SUB, t: 'Livro Capa', y: '1990' }, autora)).body.submission;
+    assert.equal((await call('GET', '/api/mod/covers?id=' + s.id, null, leitor)).status, 403);
+    const cv = (await call('GET', '/api/mod/covers?id=' + s.id, null, dona)).body;
+    assert.equal(cv.src, 'Open Library');
+    assert.deepEqual(cv.items.map(x => x.url), ['https://covers.openlibrary.org/b/id/77-L.jpg', 'https://covers.openlibrary.org/b/id/1-L.jpg']);
+    assert.equal((await call('POST', '/api/mod/submissions/decide', { id: s.id, action: 'approve', cover: 'javascript:alert(1)' }, dona)).status, 400);
+    assert.equal((await call('POST', '/api/mod/submissions/decide', { id: s.id, action: 'approve', cover: cv.items[0].url }, dona)).status, 200);
+    assert.equal((await call('GET', '/api/catalog')).body.items.find(x => x.id === s.id).p, cv.items[0].url);
+
+    const n = (await call('GET', '/api/notifications', null, autora)).body;
+    assert.ok(n.unread >= 1);
+    const sub = n.items.find(x => x.kind === 'sub' && x.data.id === s.id);
+    assert.equal(sub.data.status, 'approved'); assert.equal(sub.read, false);
+    assert.equal((await call('POST', '/api/notifications/read', { id: sub.id }, autora)).status, 200);
+    assert.equal((await call('GET', '/api/notifications', null, autora)).body.items.find(x => x.id === sub.id).read, true);
+
+    // comentário na resenha gera notificação para a dona da resenha
+    const k = 'me' + Date.UTC(2026, 11, 5);
+    await call('PUT', '/api/state', { data: { lib: { z: { s: 'done', r: 5 } }, rev: { z: [{ u: 'me', t: 'Muito bom mesmo.', r: 5, k }] } } }, autora);
+    await call('POST', '/api/comments', { u: 'outra', k, t: 'Que resenha bonita!' }, leitor);
+    const c = (await call('GET', '/api/notifications', null, autora)).body.items.find(x => x.kind === 'comment' && x.data.rk === k);
+    assert.equal(c.data.u, 'chato'); assert.equal(c.data.x, 'Que resenha bonita!');
+    await call('POST', '/api/notifications/read', {}, autora);
+    assert.equal((await call('GET', '/api/notifications', null, autora)).body.unread, 0);
+    assert.equal((await call('GET', '/api/notifications', null)).status, 401);
+  } finally { ol.close(); }
+});
