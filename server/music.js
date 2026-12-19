@@ -103,22 +103,16 @@ export function makeMusic({ spotifyId = '', spotifySecret = '', fetchFn = fetch,
     const ym = String(year).match(/^(\d{4})(s?)$/);
     if (ym) w.push(ym[2] ? `year:${ym[1]}-${+ym[1] + 9}` : `year:${ym[1]}`);
     if (!text && !g && !ym) w.push(sort === 'trend' && type === 'album' ? 'tag:new' : `year:${yr - 1}-${yr}`);
-    // O Spotify devolve no máximo alguns itens por pedido (às vezes menos que o limite pedido).
-    // Avança pelo número que realmente chegou, para não pular resultados, até juntar a página.
-    const Q = w.join(' '), off0 = (page - 1) * per, end = Math.min(off0 + per, 1000), out = [];
-    const get = (off, lim) => sp(`/search?${new URLSearchParams({ q: Q, type, market, limit: String(lim), offset: String(off) })}`).then(j => ((j && j[type + 's'] && j[type + 's'].items) || []).filter(Boolean));
-    let off = off0, step = 0, done = false;
-    const first = await get(off, Math.min(10, end - off));
-    out.push(...first); off += first.length; step = first.length;
-    if (!step) done = true;
-    while (!done && off < end) {
-      // depois do primeiro pedido já se sabe quantos vêm por vez: pede o resto em paralelo
-      const offs = []; for (let o = off; o < end && offs.length < 8; o += step) offs.push(o);
-      const got = await Promise.all(offs.map(o => get(o, Math.min(10, end - o))));
-      for (const g of got) { out.push(...g); if (g.length < Math.min(step, end - off)) done = true; off += step; if (done) break; }
-    }
-    const seen = new Set(), items = out.filter(x => x && x.id && !seen.has(x.id) && seen.add(x.id));
-    return { more: !done && off >= end && end < 1000, results: items.slice(0, per).map(x => type === 'album' ? spAlbum(x) : spTrack(x)) };
+    // O Spotify esconde de cada pedido as músicas indisponíveis no país (numa busca só por ano,
+    // metade delas): um bloco curto não quer dizer fim da lista. Cada página percorre uma faixa
+    // fixa de posições (o dobro quando não há texto, porque vêm menos) e só um bloco vazio encerra.
+    const Q = w.join(' '), R = text ? per : per * 2, off0 = (page - 1) * R, end = Math.min(off0 + R, 1000);
+    const get = off => sp(`/search?${new URLSearchParams({ q: Q, type, market, limit: String(Math.min(10, end - off)), offset: String(off) })}`).then(j => ((j && j[type + 's'] && j[type + 's'].items) || []).filter(Boolean));
+    const offs = []; for (let o = off0; o < end; o += 10) offs.push(o);
+    const got = offs.length ? await Promise.all(offs.map(get)) : [];
+    const seen = new Set(), items = got.flat().filter(x => x && x.id && !seen.has(x.id) && seen.add(x.id));
+    const last = got.length ? got[got.length - 1].length : 0;
+    return { more: last > 0 && end < 1000, results: items.map(x => type === 'album' ? spAlbum(x) : spTrack(x)) };
   }
   async function spItem(kind, id) {
     if (kind === 't') {
