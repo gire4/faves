@@ -32,3 +32,10 @@ services:
       # TMDB_TOKEN: a mesma chave do TMDB usada na GitHub Action (busca ao vivo de filmes e séries).
       - key: TMDB_TOKEN
         sync: false
+      # Jogos: IGDB (app da Twitch em dev.twitch.tv) ou, como alternativa, RAWG (rawg.io/apidocs).
+      - key: IGDB_CLIENT_ID
+        sync: false
+      - key: IGDB_CLIENT_SECRET
+        sync: false
+      - key: RAWG_KEY
+        sync: false

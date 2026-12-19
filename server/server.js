@@ -10,6 +10,8 @@
 //   STATIC_DIR       pasta do site servida em / (padrão: a pasta acima de server/)
 //   TRUST_PROXY      "1" se o servidor roda atrás de um proxy (Render, Fly, Railway...)
 //   TMDB_TOKEN       Chave do TMDB (Token de leitura v4 ou chave v3) para a busca ao vivo de filmes e séries.
+//   IGDB_CLIENT_ID / IGDB_CLIENT_SECRET  app da Twitch (dev.twitch.tv) para a busca de jogos na IGDB.
+//   RAWG_KEY         chave da RAWG (rawg.io/apidocs): usada nos jogos quando a IGDB não está configurada.
 //   GOOGLE_CLIENT_ID ID de cliente OAuth do Google (Google Cloud > Credenciais). Sem ele, o
 //                    botão "Continuar com o Google" não aparece no site.
 //   PIX_KEY          chave Pix que recebe os cafés (CPF, CNPJ, e-mail, celular +55... ou aleatória)
@@ -24,6 +26,7 @@ import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { openStore } from './store.js';
 import { makeTmdb } from './tmdb.js';
+import { makeGames, GENEROS } from './games.js';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -82,10 +85,17 @@ async function checkPassword(pw, stored) {
 const DUMMY_HASH = await hashPassword(crypto.randomBytes(12).toString('hex'));
 
 const sha = t => crypto.createHash('sha256').update(t).digest('hex');
-async function newSession(userId) {
+// nome do aparelho a partir do navegador (só isso é guardado: nada de IP)
+export function deviceName(ua) {
+  ua = String(ua || '');
+  const b = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /Firefox\/|FxiOS/.test(ua) ? 'Firefox' : /Chrome\/|CriOS/.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  const o = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : '';
+  return [b, o].filter(Boolean).join(' no ') || 'Aparelho desconhecido';
+}
+async function newSession(userId, req) {
   const token = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
-  await db.addSession(sha(token), userId, now, now + SESSION_DAYS * 864e5);
+  await db.addSession(sha(token), userId, now, now + SESSION_DAYS * 864e5, req ? deviceName(req.headers['user-agent']) : '');
   return token;
 }
 async function auth(req) {
@@ -94,6 +104,7 @@ async function auth(req) {
   const s = await db.session(sha(m[1]));
   if (!s || s.expires_at < Date.now()) return null;
   const user = await db.userById(s.user_id);
+  if (user && Date.now() - Number(s.last_at || 0) > 5 * 60e3) db.touchSession(s.token_hash, Date.now()).catch(() => {});
   return user ? { user, tokenHash: s.token_hash } : null;
 }
 setInterval(() => db && db.delExpired(Date.now()).catch(e => console.error(hideUrls(e.message))), 36e5).unref();
@@ -154,6 +165,13 @@ async function tmdbCall(req, fn) {
   if (limited('tmdb:' + ip(req), 120, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
   try { return [200, await fn()]; }
   catch (e) { if (e instanceof HttpError) throw e; console.error('TMDB:', e.message); throw new HttpError(502, 'O TMDB não respondeu agora. Tente de novo.'); }
+}
+const GAMES = makeGames({ igdbId: process.env.IGDB_CLIENT_ID, igdbSecret: process.env.IGDB_CLIENT_SECRET, rawgKey: process.env.RAWG_KEY, igdbBase: process.env.IGDB_BASE || undefined, twitchBase: process.env.TWITCH_BASE || undefined, rawgBase: process.env.RAWG_BASE || undefined });
+async function gamesCall(req, fn) {
+  if (!GAMES.on) throw new HttpError(503, 'A busca de jogos ainda não está configurada no servidor.');
+  if (limited('games:' + ip(req), 120, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
+  try { return [200, await fn()]; }
+  catch (e) { if (e instanceof HttpError) throw e; console.error('Jogos:', e.message); throw new HttpError(502, 'A base de jogos não respondeu agora. Tente de novo.'); }
 }
 const pageNum = v => Math.min(Math.max(parseInt(v, 10) || 1, 1), 500);
 const GOOGLE_IDS = (process.env.GOOGLE_CLIENT_ID || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -280,7 +298,7 @@ const routes = {
       await db.putState(id, JSON.stringify(b.state), now);
       state = { data: b.state, updatedAt: now };
     }
-    return [201, { token: await newSession(id), user: publicUser(await db.userById(id)), state }];
+    return [201, { token: await newSession(id, req), user: publicUser(await db.userById(id)), state }];
   },
 
   'POST /api/login': async (req) => {
@@ -294,11 +312,11 @@ const routes = {
     if (!user || !ok) throw new HttpError(401, 'Usuário ou senha incorretos.');
     clearLimit(accKey);
     const s = await db.getState(user.id);
-    return [200, { token: await newSession(user.id), user: publicUser(user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
+    return [200, { token: await newSession(user.id, req), user: publicUser(user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
   },
 
   // o site pergunta o que está ligado (hoje: só o ID de cliente do Google, que é público)
-  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on }],
+  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on, games: GAMES.src }],
   'GET /api/tmdb/search': async (req, a, url) => {
     const q = str(url.searchParams.get('q')).trim().slice(0, 100);
     if (q.length < 2) throw new HttpError(400, 'Digite pelo menos 2 letras.');
@@ -309,6 +327,19 @@ const routes = {
     if (year && !/^(18|19|20)\d{2}s?$/.test(year)) throw new HttpError(400, 'Ano inválido.');
     if (!['pop', 'new', 'old', 'top'].includes(sort)) throw new HttpError(400, 'Ordem inválida.');
     return tmdbCall(req, () => TMDB.discover(tmdbType(sp.get('type')), { year, genre: str(sp.get('genre')).slice(0, 40), sort, p: pageNum(sp.get('page')) }));
+  },
+  'GET /api/games/list': async (req, a, url) => {
+    const sp = url.searchParams, q = str(sp.get('q')).trim().slice(0, 100), year = str(sp.get('year')), sort = str(sp.get('sort')) || 'pop', genre = str(sp.get('genre'));
+    if (year && !/^(19|20)\d{2}s?$/.test(year)) throw new HttpError(400, 'Ano inválido.');
+    if (!['pop', 'new', 'old', 'top', 'trend'].includes(sort)) throw new HttpError(400, 'Ordem inválida.');
+    if (genre && !GENEROS[genre]) throw new HttpError(400, 'Gênero inválido.');
+    const per = Math.min(Math.max(parseInt(sp.get('per'), 10) || 30, 1), 40);
+    return gamesCall(req, () => GAMES.list({ q, genre, year, sort, page: Math.min(pageNum(sp.get('page')), 100), per }));
+  },
+  'GET /api/games/item': async (req, a, url) => {
+    const id = str(url.searchParams.get('id'));
+    if (!/^(igdb|rawg):\d{1,10}$/.test(id)) throw new HttpError(400, 'Jogo inválido.');
+    return gamesCall(req, async () => { const g = await GAMES.item(id); if (!g) throw new HttpError(404, 'Jogo não encontrado.'); return g; });
   },
   'GET /api/tmdb/item': async (req, a, url) => {
     const id = str(url.searchParams.get('id'));
@@ -324,7 +355,7 @@ const routes = {
     const g = await verifyGoogle(str(b.credential).slice(0, 8192));
     const loginWith = async user => {
       const s = await db.getState(user.id);
-      return [200, { token: await newSession(user.id), user: publicUser(user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
+      return [200, { token: await newSession(user.id, req), user: publicUser(user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
     };
     let user = await db.userByGoogle(g.sub);
     if (user) return loginWith(user);
@@ -358,7 +389,7 @@ const routes = {
       await db.putState(id, JSON.stringify(b.state), now);
       state = { data: b.state, updatedAt: now };
     }
-    return [201, { token: await newSession(id), user: publicUser(await db.userById(id)), state }];
+    return [201, { token: await newSession(id, req), user: publicUser(await db.userById(id)), state }];
   },
 
   'POST /api/logout': async (req) => {
@@ -422,6 +453,52 @@ const routes = {
     if (next.length > 200) throw new HttpError(400, 'Senha longa demais.');
     await db.setPass(await hashPassword(next), a.user.id);
     await db.delOtherSessions(a.user.id, a.tokenHash); // sai dos outros aparelhos
+    return [204];
+  },
+
+  // ---------- segurança da conta ----------
+  'GET /api/sessions': async (req, a) => {
+    const now = Date.now();
+    const l = (await db.sessionsOf(a.user.id)).filter(x => Number(x.expires_at) > now);
+    return [200, { sessions: l.map(x => ({ id: x.token_hash.slice(0, 16), device: x.device || 'Aparelho desconhecido', createdAt: Number(x.created_at), lastAt: Number(x.last_at) || Number(x.created_at), current: x.token_hash === a.tokenHash })) }];
+  },
+  'DELETE /api/sessions': async (req, a, url) => {
+    const id = str(url.searchParams.get('id'));
+    if (id === 'others') { await db.delOtherSessions(a.user.id, a.tokenHash); return [204]; }
+    if (!/^[0-9a-f]{16}$/.test(id)) throw new HttpError(400, 'Aparelho inválido.');
+    const s = (await db.sessionsOf(a.user.id)).find(x => x.token_hash.startsWith(id));
+    if (!s) throw new HttpError(404, 'Esse aparelho já saiu da conta.');
+    if (s.token_hash === a.tokenHash) throw new HttpError(400, 'Para sair deste aparelho, use "Sair da conta".');
+    await db.delSession(s.token_hash);
+    return [204];
+  },
+  'PUT /api/email': async (req, a) => {
+    if (limited('email:' + a.user.id, 6, 9e5)) throw new HttpError(429, 'Muitas tentativas. Aguarde alguns minutos.');
+    const b = await readJson(req);
+    const email = str(b.email).trim().toLowerCase();
+    if (!hasPassword(a.user)) throw new HttpError(403, 'Crie uma senha antes de trocar o e-mail.');
+    if (!(await checkPassword(str(b.password).slice(0, 200), a.user.pass))) throw new HttpError(403, 'A senha está errada.');
+    if (!EMAIL_RE.test(email) || email.length > 254) throw new HttpError(400, 'Digite um e-mail válido.');
+    if (email === a.user.email) throw new HttpError(400, 'Esse já é o seu e-mail.');
+    if (await db.userByEmail(email)) throw new HttpError(409, 'Esse e-mail já está cadastrado em outra conta.');
+    try { await db.setEmail(email, a.user.id); }
+    catch (e) { if (/UNIQUE|duplicate key/i.test(e.message)) throw new HttpError(409, 'Esse e-mail já está cadastrado em outra conta.'); throw e; }
+    await db.delOtherSessions(a.user.id, a.tokenHash);
+    return [200, { user: publicUser(await db.userById(a.user.id)) }];
+  },
+  'GET /api/export': async (req, a) => {
+    if (limited('export:' + a.user.id, 10, 36e5)) throw new HttpError(429, 'Muitos downloads seguidos. Tente mais tarde.');
+    const s = await db.getState(a.user.id);
+    const u = a.user;
+    return [200, { exportadoEm: new Date().toISOString(), conta: { usuario: u.username, nome: u.display_name || u.username, email: u.email, bio: u.bio, criadaEm: new Date(Number(u.created_at)).toISOString(), google: !!u.google_sub }, estante: s ? JSON.parse(s.data) : null }];
+  },
+  'POST /api/account/delete': async (req, a) => {
+    if (limited('del:' + a.user.id, 6, 9e5)) throw new HttpError(429, 'Muitas tentativas. Aguarde alguns minutos.');
+    const b = await readJson(req);
+    if (cleanHandle(b.confirm) !== a.user.username_lc) throw new HttpError(400, 'Digite o seu @ para confirmar.');
+    if (hasPassword(a.user) && !(await checkPassword(str(b.password).slice(0, 200), a.user.pass))) throw new HttpError(403, 'A senha está errada.');
+    await db.delUser(a.user.id); // apaga junto as sessões, a estante e os comentários
+    feedCache = null;
     return [204];
   },
 };
@@ -566,7 +643,7 @@ async function serveAvatar(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]), 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
-const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item']);
+const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item']);
 
 // ---------- arquivos do site ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp' };
