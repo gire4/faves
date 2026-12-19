@@ -349,7 +349,7 @@ const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('on');clearT
 const act=(t,id,r)=>{st.act.unshift({u:'me',t,id,r,w:'agora',ts:Date.now()})};
 const avg=l=>{const r=Object.values(l).filter(x=>x.r);return r.length?(r.reduce((a,x)=>a+x.r,0)/r.length).toFixed(1):'—'};
 let dc='',F={c:'',s:'',f:0,o:'az',v:'grid'},T='filme',ld=1;
-const sec=(t,b,more)=>`<h2>${t}${more||''}</h2>${b}`;
+const sec=(t,b,more)=>{const m=more&&!/<a\b/.test(t)&&/class="sgo" data-h="([^"]*)" data-p="([^"]*)"/.exec(more);return`<h2>${m?`<a class="h2l" href="${m[1]}"${m[2]?` onclick="${m[2]}"`:''}>${t}</a>`:t}${more||''}</h2>${b}`};
 const actEd=a=>{if(a.u!=='me'||!I[a.id]||!st.lib[a.id])return'';const rv=a.x?(st.rev[a.id]||[]).find(v=>v.u==='me'&&(a.k?v.k===a.k:v.t===a.x)):null;if(rv)return`<button class="btn aed" onclick="logOpen('${a.id}',{k:'${rv.k}'})">✎ Editar</button>`;return/^(assistiu|avaliou|concluiu)$/.test(a.t)&&st.lib[a.id].s==='done'?`<button class="btn aed" onclick="logOpen('${a.id}',{ed:1})">✎ Editar</button>`:''};
 const actRow=a=>`<div class="ar"><b>${U[a.u].n}</b> ${a.t} <a href="#i-${a.id}">${E(I[a.id].t)}</a>${a.r?`<span class="stars">${stars(a.r)}</span>`:''}<span class="mu">${a.w}</span>${actEd(a)}${a.x?`<p class="rx">“${E(a.x)}”</p>`:''}</div>`;
 function frNews(){if(typeof atvLoad==='function')atvLoad();const out=[],seen=new Set(),fol=st.fol.filter(k=>typeof k==='string'&&k[0]==='@'),fs=new Set(fol.map(k=>k.slice(1).toLowerCase())),FU=typeof FD!=='undefined'&&FD.data?FD.data:null;
@@ -371,7 +371,7 @@ ${tv.length?sec('Séries em alta',`<div class="grid r1">${tv.slice(0,12).map(car
 ${sec('Recomendados para você',rdy?rec.length?`<div class="grid r1">${rec.map(card).join('')}</div>`:'<div class="em">Você já salvou todos os filmes que recomendaríamos agora.</div>':sk1(),secGo('#ver-rec','Ver todas as recomendações','Filmes bem avaliados que você ainda não salvou'))}
 ${sec('Coleções da comunidade',`<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">${st.cols.filter(c=>c.o!=='me'&&c.p==='pub').slice(0,4).map(colCard).join('')||'<div class="em" style="grid-column:1/-1">Nenhuma coleção pública da comunidade ainda.</div>'}</div>`,secGo('#ver-colecoes','Ver todas as coleções da comunidade'))}
 ${sec('Novidades dos amigos',fn.length?`<div class="fnr">${fn.map(fnCard).join('')}</div>`:`<div class="pn"><div class="em">${st.fol.length?(typeof FD!=='undefined'&&!FD.data?'Carregando as novidades de quem você segue…':'Quem você segue ainda não registrou nada.'):'Siga pessoas para ver aqui o que elas têm assistido, jogado e lido.'}</div></div>`,secGo('#atividade','Ver tudo o que seus amigos fizeram','',"FD.tab='fol'"))}
-${sec('Atividade recente',`<div class="pn hra">${typeof homeAct==='function'?homeAct():fa.map(actRow).join('')||'<div class="em">Nenhuma atividade ainda.</div>'}</div>`,'<a class="atvl" href="#atividade" target="_blank" rel="noopener">Ver toda a atividade ↗</a>')}
+${sec('<a class="h2l" href="#atividade" target="_blank" rel="noopener">Atividade recente</a>',`<div class="pn hra">${typeof homeAct==='function'?homeAct():fa.map(actRow).join('')||'<div class="em">Nenhuma atividade ainda.</div>'}</div>`,'<a class="atvl" href="#atividade" target="_blank" rel="noopener">Ver toda a atividade ↗</a>')}
 `}
 const colCard=c=>`<a class="pn" href="#c-${c.id}" style="display:block">${mos(c)}<h3 style="margin-top:12px;font-size:18px">${E(c.n)}</h3><small class="mu">${c.o==='me'?'Você':U[c.o].n}, ${c.it.length} itens, ${c.p==='pub'?'pública':'privada'}</small></a>`;
 const mos=c=>c.it.length?`<div class="mos">${c.it.slice(0,4).map(i=>`<i style="--a:${I[i].a};--b:${I[i].z}"></i>`).join('')}</div>`:'<div class="mos"><i style="--a:#2f2f36;--b:#1c1c20"></i></div>';
@@ -1355,7 +1355,7 @@ function wdSet(id,v){const l=st.lib[id];if(!l)return;if(!v){render();return}if(v
 function wdNd(id){const l=st.lib[id];if(!l)return;if(l.nd){delete l.nd;sv();render();const q=$('#wd-d');if(q)q.focus();return}l.nd=1;l.d='';sv();render();toast('Salvo sem data')}
 
 /* setinha no canto das seções da página inicial */
-function secGo(h,lb,sub,pre){return`<span class="sgo">${sub?`<small>${sub}</small>`:''}<a href="${h}" aria-label="${lb}" title="${lb}"${pre?` onclick="${pre}"`:''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></span>`}
+function secGo(h,lb,sub,pre){return`<span class="sgo" data-h="${h}" data-p="${pre||''}">${sub?`<a class="sgt" href="${h}"${pre?` onclick="${pre}"`:''}>${sub}</a>`:''}<a href="${h}" aria-label="${lb}" title="${lb}"${pre?` onclick="${pre}"`:''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></span>`}
 /* páginas abertas pela setinha */
 function verP(a){const t=(a||'alta').split('~')[0];
  const bc=`<p class="mu vbc"><a href="#acervo">Catálogo</a> › </p>`;
