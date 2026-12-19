@@ -103,13 +103,22 @@ export function makeMusic({ spotifyId = '', spotifySecret = '', fetchFn = fetch,
     const ym = String(year).match(/^(\d{4})(s?)$/);
     if (ym) w.push(ym[2] ? `year:${ym[1]}-${+ym[1] + 9}` : `year:${ym[1]}`);
     if (!text && !g && !ym) w.push(sort === 'trend' && type === 'album' ? 'tag:new' : `year:${yr - 1}-${yr}`);
-    // o Spotify pode limitar a 10 resultados por pedido: busca em blocos de 10
-    const blocks = Math.ceil(per / 10), off0 = (page - 1) * per, out = [];
-    let total = 0;
-    const res = await Promise.all(Array.from({ length: blocks }, (_, i) => sp(`/search?${new URLSearchParams({ q: w.join(' '), type, market, limit: '10', offset: String(off0 + i * 10) })}`)));
-    for (const j of res) { const b = j && j[type + 's']; if (!b) continue; total = Math.max(total, b.total || 0); out.push(...(b.items || []).filter(Boolean)); }
+    // O Spotify devolve no máximo alguns itens por pedido (às vezes menos que o limite pedido).
+    // Avança pelo número que realmente chegou, para não pular resultados, até juntar a página.
+    const Q = w.join(' '), off0 = (page - 1) * per, end = Math.min(off0 + per, 1000), out = [];
+    const get = (off, lim) => sp(`/search?${new URLSearchParams({ q: Q, type, market, limit: String(lim), offset: String(off) })}`).then(j => ((j && j[type + 's'] && j[type + 's'].items) || []).filter(Boolean));
+    let off = off0, step = 0, done = false;
+    const first = await get(off, Math.min(10, end - off));
+    out.push(...first); off += first.length; step = first.length;
+    if (!step) done = true;
+    while (!done && off < end) {
+      // depois do primeiro pedido já se sabe quantos vêm por vez: pede o resto em paralelo
+      const offs = []; for (let o = off; o < end && offs.length < 8; o += step) offs.push(o);
+      const got = await Promise.all(offs.map(o => get(o, Math.min(10, end - o))));
+      for (const g of got) { out.push(...g); if (g.length < Math.min(step, end - off)) done = true; off += step; if (done) break; }
+    }
     const seen = new Set(), items = out.filter(x => x && x.id && !seen.has(x.id) && seen.add(x.id));
-    return { more: off0 + per < Math.min(total, 1000), results: items.slice(0, per).map(x => type === 'album' ? spAlbum(x) : spTrack(x)) };
+    return { more: !done && off >= end && end < 1000, results: items.slice(0, per).map(x => type === 'album' ? spAlbum(x) : spTrack(x)) };
   }
   async function spItem(kind, id) {
     if (kind === 't') {

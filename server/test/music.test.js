@@ -20,9 +20,8 @@ test('Spotify: token, busca em blocos de 10, detalhes do álbum com faixas', asy
   const r = await m.list({ q: 'triste: bahia', genre: 'MPB', year: '1970s', per: 20 });
   assert.equal(tokens, 1);
   const s = calls.filter(c => c.pathname === '/v1/search');
-  assert.equal(s.length, 2);
   assert.equal(s[0].searchParams.get('q'), 'triste bahia genre:"mpb" year:1970-1979');
-  assert.deepEqual([s[0].searchParams.get('offset'), s[1].searchParams.get('offset'), s[0].searchParams.get('limit')], ['0', '10', '10']);
+  assert.deepEqual([s[0].searchParams.get('offset'), s[0].searchParams.get('limit')], ['0', '10']);
   assert.deepEqual(r.results[0], { t: 'Triste Bahia', y: 1972, g: [], p: 'https://i.scdn.co/big', d: '', c: ['Caetano Veloso'], h: 'sp:t:' + ID, va: 0, vc: 40, r: '1972-01-01', o: '', ts: 'Transa · 9:44', kind: 'track', al: { t: 'Transa', h: 'sp:a:' + AL } });
   const a = await m.item('sp:a:' + AL);
   assert.equal(a.label, 'Philips'); assert.equal(a.ts, 'Álbum · 7 faixas'); assert.deepEqual(a.player, { t: 'album', id: AL });
@@ -31,6 +30,25 @@ test('Spotify: token, busca em blocos de 10, detalhes do álbum com faixas', asy
   calls.length = 0;
   await m.list({ type: 'album', genre: 'Sertanejo', per: 10 });
   assert.equal(calls.find(c => c.pathname === '/v1/search').searchParams.get('q'), 'sertanejo');
+});
+
+test('Spotify: quando vêm só 5 por pedido, avança de 5 em 5 sem pular e mostra Carregar mais', async () => {
+  const offs = [];
+  const fetchFn = async u => {
+    const url = new URL(String(u));
+    if (url.pathname === '/api/token') return json({ access_token: 'tk', expires_in: 3600 });
+    const off = +url.searchParams.get('offset'); offs.push(off);
+    const n = Math.min(5, +url.searchParams.get('limit'));
+    return json({ tracks: { total: 12, items: Array.from({ length: n }, (_, i) => ({ id: 'x' + (off + i), name: 'M' + (off + i), artists: [], album: {} })) } });
+  };
+  const m = makeMusic({ spotifyId: 'id', spotifySecret: 'sec', fetchFn, spBase: 'http://sp/v1', spAccounts: 'http://acc' });
+  const r = await m.list({ per: 30 });
+  assert.equal(r.results.length, 30);
+  assert.deepEqual(r.results.slice(0, 7).map(x => x.t), ['M0', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6']);
+  assert.equal(r.more, true);
+  assert.deepEqual([...offs].sort((a, b) => a - b), [0, 5, 10, 15, 20, 25]);
+  const p2 = await m.list({ per: 30, page: 2 });
+  assert.equal(p2.results[0].t, 'M30');
 });
 
 test('iTunes: sem chave, paradas quando não há busca, faixas do álbum com prévia', async () => {
