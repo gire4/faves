@@ -90,10 +90,16 @@ export function makeMusic({ spotifyId = '', spotifySecret = '', fetchFn = fetch,
       ts: [a.album_type === 'single' ? 'Single' : a.album_type === 'compilation' ? 'Coletânea' : 'Álbum', n ? `${n} ${n > 1 ? 'faixas' : 'faixa'}` : ''].filter(Boolean).join(' · '), kind: 'album',
     };
   }
-  async function spList({ type, q, genre, year, sort, page, per }) {
+  // o filtro genre: do Spotify só vale para músicas e às vezes volta vazio: aí o gênero vira palavra de busca
+  async function spList(o) {
+    const g = GENEROS_MUSICA[o.genre];
+    if (g && o.type === 'track') { const r = await spList1(o, false); if (r.results.length || o.page > 1) return r; }
+    return spList1(o, !!g);
+  }
+  async function spList1({ type, q, genre, year, sort, page, per }, plain) {
     const w = [], text = clean(q), yr = new Date().getUTCFullYear();
     if (text) w.push(text);
-    const g = GENEROS_MUSICA[genre]; if (g) w.push(`genre:"${g}"`);
+    const g = GENEROS_MUSICA[genre]; if (g) w.push(plain ? clean(g) : `genre:"${g}"`);
     const ym = String(year).match(/^(\d{4})(s?)$/);
     if (ym) w.push(ym[2] ? `year:${ym[1]}-${+ym[1] + 9}` : `year:${ym[1]}`);
     if (!text && !g && !ym) w.push(sort === 'trend' && type === 'album' ? 'tag:new' : `year:${yr - 1}-${yr}`);
