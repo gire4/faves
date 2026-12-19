@@ -28,6 +28,9 @@ test('Spotify: token, busca em blocos de 10, detalhes do álbum com faixas', asy
   assert.equal(a.label, 'Philips'); assert.equal(a.ts, 'Álbum · 7 faixas'); assert.deepEqual(a.player, { t: 'album', id: AL });
   assert.equal(a.tracks[0].no, 3); assert.equal(a.tracks[0].dur, '9:44'); assert.equal(a.tracks[0].p, 'https://i.scdn.co/big');
   assert.equal(await m.item('sp:t:curto'), null);
+  calls.length = 0;
+  await m.list({ type: 'album', genre: 'Sertanejo', per: 10 });
+  assert.equal(calls.find(c => c.pathname === '/v1/search').searchParams.get('q'), 'sertanejo');
 });
 
 test('iTunes: sem chave, paradas quando não há busca, faixas do álbum com prévia', async () => {
