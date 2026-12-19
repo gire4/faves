@@ -11,6 +11,8 @@
 //   TRUST_PROXY      "1" se o servidor roda atrás de um proxy (Render, Fly, Railway...)
 //   TMDB_TOKEN       Chave do TMDB (Token de leitura v4 ou chave v3) para a busca ao vivo de filmes e séries.
 //   IGDB_CLIENT_ID / IGDB_CLIENT_SECRET  app da Twitch (dev.twitch.tv) para a busca de jogos na IGDB.
+//   SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET  app do Spotify para o catálogo de música. Sem ele,
+//                    a música vem da busca do iTunes (grátis, sem chave).
 //   RAWG_KEY         chave da RAWG (rawg.io/apidocs): usada nos jogos quando a IGDB não está configurada.
 //   GOOGLE_CLIENT_ID ID de cliente OAuth do Google (Google Cloud > Credenciais). Sem ele, o
 //                    botão "Continuar com o Google" não aparece no site.
@@ -34,6 +36,7 @@ import { openStore } from './store.js';
 import { makeTmdb } from './tmdb.js';
 import { makeGames, GENEROS } from './games.js';
 import { makeBooks, GENEROS_LIVRO } from './books.js';
+import { makeMusic, GENEROS_MUSICA } from './music.js';
 import { makeMailer, resetMail, verifyMail } from './mail.js';
 import { screen } from './automod.js';
 import { makeCovers, cleanCover } from './covers.js';
@@ -183,6 +186,12 @@ async function booksCall(req, fn) {
   if (limited('books:' + ip(req), 120, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
   try { return [200, await fn()]; }
   catch (e) { if (e instanceof HttpError) throw e; console.error('Livros:', e.message); throw new HttpError(502, 'A Open Library não respondeu agora. Tente de novo.'); }
+}
+const MUSIC = makeMusic({ spotifyId: process.env.SPOTIFY_CLIENT_ID, spotifySecret: process.env.SPOTIFY_CLIENT_SECRET, spBase: process.env.SPOTIFY_BASE || undefined, spAccounts: process.env.SPOTIFY_ACCOUNTS || undefined, itBase: process.env.ITUNES_BASE || undefined, rssBase: process.env.APPLE_RSS_BASE || undefined });
+async function musicCall(req, fn) {
+  if (limited('music:' + ip(req), 120, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
+  try { return [200, await fn()]; }
+  catch (e) { if (e instanceof HttpError) throw e; console.error('Música:', e.message); throw new HttpError(502, 'A base de músicas não respondeu agora. Tente de novo.'); }
 }
 async function gamesCall(req, fn) {
   if (!GAMES.on) throw new HttpError(503, 'A busca de jogos ainda não está configurada no servidor.');
@@ -361,7 +370,7 @@ const routes = {
   },
 
   // o site pergunta o que está ligado (hoje: só o ID de cliente do Google, que é público)
-  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on, games: GAMES.src, books: BOOKS.on, mail: MAIL.on }],
+  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on, games: GAMES.src, books: BOOKS.on, music: MUSIC.src, mail: MAIL.on }],
   'GET /api/tmdb/search': async (req, a, url) => {
     const q = str(url.searchParams.get('q')).trim().slice(0, 100);
     if (q.length < 2) throw new HttpError(400, 'Digite pelo menos 2 letras.');
@@ -394,6 +403,20 @@ const routes = {
     const id = str(url.searchParams.get('id'));
     if (!/^olh?:OL\d{1,10}W$/.test(id)) throw new HttpError(400, 'Livro inválido.');
     return booksCall(req, async () => { const b = await BOOKS.item(id); if (!b) throw new HttpError(404, 'Livro não encontrado.'); return b; });
+  },
+  'GET /api/music/list': async (req, a, url) => {
+    const sp = url.searchParams, type = str(sp.get('type')) || 'track', q = str(sp.get('q')).trim().slice(0, 100), year = str(sp.get('year')), sort = str(sp.get('sort')) || 'pop', genre = str(sp.get('genre'));
+    if (!['track', 'album'].includes(type)) throw new HttpError(400, 'Tipo inválido.');
+    if (year && !/^(19|20)\d{2}s?$/.test(year)) throw new HttpError(400, 'Ano inválido.');
+    if (!['pop', 'new', 'old', 'top', 'trend'].includes(sort)) throw new HttpError(400, 'Ordem inválida.');
+    if (genre && !GENEROS_MUSICA[genre]) throw new HttpError(400, 'Gênero inválido.');
+    const per = Math.min(Math.max(parseInt(sp.get('per'), 10) || 30, 1), 40);
+    return musicCall(req, () => MUSIC.list({ type, q, genre, year, sort, page: Math.min(pageNum(sp.get('page')), 20), per }));
+  },
+  'GET /api/music/item': async (req, a, url) => {
+    const id = str(url.searchParams.get('id'));
+    if (!/^(sp|it):[ta]:[A-Za-z0-9]{1,30}$/.test(id)) throw new HttpError(400, 'Música inválida.');
+    return musicCall(req, async () => { const m = await MUSIC.item(id); if (!m) throw new HttpError(404, 'Música não encontrada.'); return m; });
   },
   'GET /api/games/item': async (req, a, url) => {
     const id = str(url.searchParams.get('id'));
@@ -987,7 +1010,7 @@ async function serveAvatar(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]), 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
-const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item', 'GET /api/books/list', 'GET /api/books/item', 'GET /api/catalog']);
+const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item', 'GET /api/books/list', 'GET /api/books/item', 'GET /api/music/list', 'GET /api/music/item', 'GET /api/catalog']);
 
 // ---------- arquivos do site ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp' };
