@@ -94,8 +94,8 @@ export function makeGames({ igdbId = '', igdbSecret = '', rawgKey = '', fetchFn 
     let order = '';
     if (!q) {
       if (sort === 'trend') { w.push(`first_release_date >= ${now - 200 * 86400}`, `first_release_date <= ${now}`, 'cover != null'); order = 'sort hypes desc;'; }
-      else if (sort === 'top') { w.push('total_rating_count >= 30'); order = 'sort total_rating desc;'; }
-      else if (sort === 'new') { w.push(`first_release_date <= ${now}`, 'cover != null', 'hypes >= 3'); order = 'sort first_release_date desc;'; }
+      else if (sort === 'top') { w.push('total_rating_count >= 150'); order = 'sort total_rating desc;'; }
+      else if (sort === 'new') { w.push(`first_release_date <= ${now}`, 'cover != null', 'hypes >= 15'); order = 'sort first_release_date desc;'; }
       else if (sort === 'old') { w.push('first_release_date != null', 'total_rating_count >= 3'); order = 'sort first_release_date asc;'; }
       else { w.push('total_rating_count >= 1'); order = 'sort total_rating_count desc;'; }
     }
