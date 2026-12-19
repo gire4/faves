@@ -358,6 +358,7 @@ const fa=[...st.act,...ACT].filter(a=>a.u==='me'||st.fol.includes(a.u)).slice(0,
 return`${car()}
 ${sec('Em alta',rdy?all.length?`<div class="grid r1">${all.slice(0,12).map(card).join('')}</div>`:'<div class="em">Nada em alta agora.</div>':sk1(),secGo('#ver-alta','Ver tudo em alta','Nos cinemas do Brasil'))}
 ${(()=>{if(typeof alHot!=='function')return'';const h=AS.hot.anime;if(!h)alHot('anime');return h&&h.l&&h.l.length?sec('Animes em alta',`<div class="grid r1">${h.l.slice(0,12).map(o=>card(mkMovie(o))).join('')}</div>`,secGo('#acervo-anime','Ver todos os animes','Da AniList, nesta semana')):''})()}
+${(()=>{if(typeof gmPage!=='function'||GMS===null)return'';const h=AS.hot.jogo;if(!h)alHot('jogo');return h&&h.l&&h.l.length?sec('Jogos em alta',`<div class="grid r1">${h.l.slice(0,12).map(o=>card(mkMovie(o))).join('')}</div>`,secGo('#acervo-jogo','Ver todos os jogos','Lançamentos recentes mais aguardados')):''})()}
 ${tv.length?sec('Séries em alta',`<div class="grid r1">${tv.slice(0,12).map(card).join('')}</div>`,secGo('#acervo-serie','Ver todas as séries','Mais vistas na semana')):''}
 ${sec('Recomendados para você',rdy?rec.length?`<div class="grid r1">${rec.map(card).join('')}</div>`:'<div class="em">Você já salvou todos os filmes que recomendaríamos agora.</div>':sk1(),secGo('#ver-rec','Ver todas as recomendações','Filmes bem avaliados que você ainda não salvou'))}
 ${sec('Coleções da comunidade',`<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">${st.cols.filter(c=>c.o!=='me'&&c.p==='pub').slice(0,4).map(colCard).join('')||'<div class="em" style="grid-column:1/-1">Nenhuma coleção pública da comunidade ainda.</div>'}</div>`,secGo('#ver-colecoes','Ver todas as coleções da comunidade'))}
@@ -727,9 +728,9 @@ const WUP='https://upload.wikimedia.org/wikipedia/',WAPI='https://en.wikipedia.o
 const GEN={'science fiction':'Ficção científica','sci-fi':'Ficção científica','superhero':'Super-herói','animated':'Animação','animation':'Animação','action':'Ação','adventure':'Aventura','comedy':'Comédia','drama':'Drama','horror':'Terror','thriller':'Suspense','fantasy':'Fantasia','romantic':'Romance','romance':'Romance','crime':'Crime','musical':'Musical','documentary':'Documentário','war':'Guerra','western':'Faroeste','mystery':'Mistério','biographical':'Biografia','family':'Família','sports':'Esporte','spy':'Espionagem','satirical':'Sátira','historical':'Histórico','psychological':'Psicológico','disaster':'Desastre','slasher':'Slasher','supernatural':'Sobrenatural','teen':'Adolescente','heist':'Assalto','martial arts':'Artes marciais'};
 const MG={Action:'Ação',Adventure:'Aventura',Animated:'Animação',Biography:'Biografia',Comedy:'Comédia',Crime:'Crime',Dance:'Dança',Disaster:'Desastre',Documentary:'Documentário',Drama:'Drama',Erotic:'Erótico',Family:'Família',Fantasy:'Fantasia',Historical:'Histórico',Horror:'Terror',Independent:'Independente',Musical:'Musical',Mystery:'Mistério',Romance:'Romance',Satire:'Sátira','Science Fiction':'Ficção científica',Sports:'Esporte',Spy:'Espionagem',Superhero:'Super-herói',Supernatural:'Sobrenatural',Teen:'Adolescente',Thriller:'Suspense',War:'Guerra',Western:'Faroeste'};
 const hs=s=>{let h=7;for(const c of String(s))h=(h*31+c.charCodeAt(0))|0;return Math.abs(h)};
-const mid=h=>'m'+hs(h).toString(36),hcat=h=>/^tmdbtv:/.test(h||'')?'serie':/^ala:/.test(h||'')?'anime':/^alm:/.test(h||'')?'manga':'filme';
+const mid=h=>'m'+hs(h).toString(36),hcat=h=>/^tmdbtv:/.test(h||'')?'serie':/^ala:/.test(h||'')?'anime':/^alm:/.test(h||'')?'manga':/^(igdb|rawg):/.test(h||'')?'jogo':'filme';
 function mkMovie(o){const id=mid(o.h||o.t+o.y);if(I[id]){if(!I[id].p&&o.p)I[id].p=o.p;return id}const k=hs(o.h||o.t)%360,p=(o.p&&o.p[0]==='/'?TIMG+o.p:o.p&&!/^https?:/.test(o.p)?WUP+o.p:o.p||'').replace(/'/g,'%27');
-I[id]={id,t:o.t,c:hcat(o.h),y:o.y||'—',b:o.c&&o.c.length?o.c.join(', '):'Elenco não informado',g:o.g&&o.g.length?o.g:['Filme'],a:`hsl(${k} 55% 40%)`,z:`hsl(${(k+40)%360} 50% 13%)`,v:0,d:o.d||'',p,h:o.h||'',ext:1};if(o.ptT){I[id].pt=o.ptT;I[id].ptd=1}if(/^(tmdb(tv)?|al[am]):/.test(o.h||'')){Object.assign(I[id],{va:o.va||0,vc:o.vc||0,r:o.r||'',o:o.o||'',ptd:1});if(I[id].c!=='filme'&&!(o.c&&o.c.length))I[id].b=I[id].c==='anime'?'Estúdio não informado':I[id].c==='manga'?'Autoria não informada':'Elenco não informado';if(o.ts)I[id].ts=o.ts}return id}
+I[id]={id,t:o.t,c:hcat(o.h),y:o.y||'—',b:o.c&&o.c.length?o.c.join(', '):'Elenco não informado',g:o.g&&o.g.length?o.g:['Filme'],a:`hsl(${k} 55% 40%)`,z:`hsl(${(k+40)%360} 50% 13%)`,v:0,d:o.d||'',p,h:o.h||'',ext:1};if(o.ptT){I[id].pt=o.ptT;I[id].ptd=1}if(/^(tmdb(tv)?|al[am]|igdb|rawg):/.test(o.h||'')){Object.assign(I[id],{va:o.va||0,vc:o.vc||0,r:o.r||'',o:o.o||'',ptd:1});if(I[id].c!=='filme'&&!(o.c&&o.c.length))I[id].b=I[id].c==='jogo'?'Desenvolvedora não informada':I[id].c==='anime'?'Estúdio não informado':I[id].c==='manga'?'Autoria não informada':'Elenco não informado';if(o.ts)I[id].ts=o.ts}return id}
 /* guarda o filme no perfil quando ele entra na biblioteca, numa coleção ou recebe nota */
 function keep(id){const x=I[id];if(x&&x.ext&&!st.cat.some(c=>c.id===id))st.cat.push(x)}
 const _setS=setS,_fav=fav,_addTo=addTo;
@@ -819,7 +820,7 @@ const BC=[['filme','Filmes'],['serie','Séries'],['anime','Animes'],['manga','Ma
 function bibP(a){const t=BC.some(c=>c[0]===a)?a:'filme';
  const tabs=`<div class="chips" style="margin:16px 0 6px">${BC.map(([k,n])=>`<a class="btn ${t===k?'on':''}" href="#acervo-${k}">${n}</a>`).join('')}</div>`;
  const n=BC.find(c=>c[0]===t)[1];
- return`<h1>Catálogo</h1><p class="mu" style="margin:8px 0 0;max-width:62ch">Tudo o que existe no Faves. O que você salvar aqui vai para a sua <a href="#library" style="color:var(--ac)">Biblioteca</a>.</p>${tabs}`+(t==='anime'||t==='manga'?(typeof aniP==='function'?aniP(t):''):t==='filme'||t==='serie'?(FS.t!==t&&Object.assign(FS,{t,q:'',g:'',y:'',o:'new',n:36,live:null,lq:'',tm:null,tx:null}),filmesP(1)):`<div class="em" style="margin-top:18px">${n} ainda não têm catálogo. Em breve!</div>`)}
+ return`<h1>Catálogo</h1><p class="mu" style="margin:8px 0 0;max-width:62ch">Tudo o que existe no Faves. O que você salvar aqui vai para a sua <a href="#library" style="color:var(--ac)">Biblioteca</a>.</p>${tabs}`+(t==='anime'||t==='manga'||t==='jogo'?(typeof aniP==='function'?aniP(t):''):t==='filme'||t==='serie'?(FS.t!==t&&Object.assign(FS,{t,q:'',g:'',y:'',o:'new',n:36,live:null,lq:'',tm:null,tx:null}),filmesP(1)):`<div class="em" style="margin-top:18px">${n} ainda não têm catálogo. Em breve!</div>`)}
 /* página */
 const dBR=r=>r?r.slice(8,10)+'/'+r.slice(5,7)+'/'+r.slice(0,4):'',hoje=()=>new Date().toISOString().slice(0,10);
 /* Filmes e séries: visto, favorito e registro com resenha */
@@ -909,7 +910,7 @@ async function ptInfo(id){const x=I[id];if(!x||!x.ext||!x.h||x.ptd)return;x.ptd=
    if(pp.extract){x.d=pp.extract;x.pt=pt['*']}if(!x.p&&pp.thumbnail)x.p=pp.thumbnail.source}
   else if(!x.d&&p.extract)x.d=p.extract}catch(e){}
  const c=st.cat.find(c=>c.id===id);if(c){Object.assign(c,x);sv()}if(location.hash==='#i-'+id)render()}
-const _item=item;item=function(id){const x=I[id];if(x&&x.ext)setTimeout(()=>ptInfo(id));if(x&&/^tmdb(tv)?:/.test(x.h||'')&&!x.tmd)setTimeout(()=>tmItem(id));if(x&&/^al[am]:/.test(x.h||'')&&!x.tmd&&typeof alItem==='function')setTimeout(()=>alItem(id));if(x&&x.c==='filme'&&(!x.wd||x.wd==='…'))setTimeout(()=>loadWD(id));return _item(id)};
+const _item=item;item=function(id){const x=I[id];if(x&&x.ext)setTimeout(()=>ptInfo(id));if(x&&/^tmdb(tv)?:/.test(x.h||'')&&!x.tmd)setTimeout(()=>tmItem(id));if(x&&/^(al[am]|igdb|rawg):/.test(x.h||'')&&!x.tmd&&typeof alItem==='function')setTimeout(()=>alItem(id));if(x&&x.c==='filme'&&(!x.wd||x.wd==='…'))setTimeout(()=>loadWD(id));return _item(id)};
 
 /* busca do topo: também procura filmes do catálogo */
 const _srch=srch;
@@ -934,7 +935,7 @@ function remoteUser(p){const h=clean(p.username,20).replace(/[^a-z0-9._]/gi,'').
  const cols=(Array.isArray(p.cols)?p.cols:[]).map((c,j)=>({id:k+':'+(clean(c.id,30).replace(/[^a-z0-9]/gi,'')||'c'+j),n:clean(c.n,80),d:clean(c.d,300),p:'pub',o:k,it:(Array.isArray(c.it)?c.it:[]).map(rid).filter(Boolean)}));
  const q=p.pf&&typeof p.pf==='object'?p.pf:{},pc=q.pc&&typeof q.pc==='object'?q.pc:null,im=pc&&pc.img,c1=q.col&&okHex(q.col.c1),c2=q.col&&okHex(q.col.c2);
  const pf={fr:okId(q.fr)||'fr0',bn:BN[q.bn]?q.bn:'bn0',av:okImg(q.av),bi:okImg(q.bi),ch:(Array.isArray(q.ch)?q.ch:[]).filter(id=>CH.some(x=>x[0]===id)).slice(0,2),mu:okMu(q.mu)||undefined,
-  top:q.top&&typeof q.top==='object'?Object.fromEntries(['jogo','filme','anime','livro'].map(c=>[c,(Array.isArray(q.top[c])?q.top[c]:[]).map(rid).filter(i=>i&&I[i].c===c).slice(0,5)])):undefined,
+  top:q.top&&typeof q.top==='object'?Object.fromEntries(['filme','serie','anime','manga','livro','jogo'].map(c=>[c,(Array.isArray(q.top[c])?q.top[c]:[]).map(rid).filter(i=>i&&I[i].c===c).slice(0,5)])):undefined,
   col:c1?{m:q.col.m==='grad'&&c2?'grad':'solid',c1,c2:c2||c1}:undefined,
   pc:pc?{on:pc.on?1:0,fr:okId(pc.fr)||'pf0',cap:String(pc.cap||'').slice(0,24),img:im&&im.t==='cv'&&I[im.id]?{t:'cv',id:im.id}:im&&okImg(im.d)?{t:'up',d:okImg(im.d)}:null}:{on:0}};
  U[k]={n:clean(p.displayName,40).trim()||h,h,bio:String(p.bio||'').slice(0,160),lib,cols,pf,fl:'—',fg:Math.max(0,p.following|0),remote:1};return k}
@@ -960,8 +961,8 @@ srch=function(q){const r=$('#sr'),t=q.trim();if(!t){r.style.display='none';retur
    /* TMDB ao vivo: filmes e séries que não estão no catálogo salvo */
    const tk=f.replace(/\s+/g,' ').slice(0,60),tc=STC[tk];
    if(tc&&Date.now()-tc.at<300000){tc.l.forEach(put);tmLive=0}
-   else if(tk.length>=2){tmLive=1;clearTimeout(STT);STT=setTimeout(async()=>{const q2=t.replace(/^@+/,'');const[a,b,c]=await Promise.all([...['movie','tv'].map(ty=>tmGet(`search?type=${ty}&q=${encodeURIComponent(q2)}`).then(j=>j.results.map(rowsToObj)).catch(()=>[])),typeof alSearch==='function'?alSearch(q2):[]]);
-    STC[tk]={l:[...a.slice(0,8),...b.slice(0,6),...c],at:Date.now()};const v=$('#q').value.trim();if(v&&fold(v.replace(/^@+/,'')).replace(/\s+/g,' ').slice(0,60)===tk)srch(v)},350)}}
+   else if(tk.length>=2){tmLive=1;clearTimeout(STT);STT=setTimeout(async()=>{const q2=t.replace(/^@+/,'');const[a,b,c,g]=await Promise.all([...['movie','tv'].map(ty=>tmGet(`search?type=${ty}&q=${encodeURIComponent(q2)}`).then(j=>j.results.map(rowsToObj)).catch(()=>[])),typeof alSearch==='function'?alSearch(q2):[],typeof gmPage==='function'&&GMS?gmPage({q:q2,per:4}).then(r=>r.l.slice(0,3)).catch(()=>[]):[]]);
+    STC[tk]={l:[...a.slice(0,8),...b.slice(0,6),...c,...g],at:Date.now()};const v=$('#q').value.trim();if(v&&fold(v.replace(/^@+/,'')).replace(/\s+/g,' ').slice(0,60)===tk)srch(v)},350)}}
   else if(!SFW){SFW=setInterval(()=>{if(!FM)return;clearInterval(SFW);SFW=0;const v=$('#q').value.trim();if(v)srch(v)},300);loadFM()}}
  const works=SCAT.filter(c=>by[c]&&by[c].length).map(c=>`<div class="srh">${C[c]}</div>`+by[c].sort((a,b)=>sc(a)-sc(b)||(b.v||0)-(a.v||0)).slice(0,c==='filme'?5:4).map(sRow).join('')).join('');
  /* perfis: os da página + os cadastrados no servidor */
@@ -973,7 +974,7 @@ srch=function(q){const r=$('#sr'),t=q.trim();if(!t){r.style.display='none';retur
  else if(k.length>=2){clearTimeout(SRT);SRT=setTimeout(async()=>{try{const r2=await api('search?q='+encodeURIComponent(k));SPC[k]={u:r2.users||[],at:Date.now()}}catch(e){SPC[k]={u:[],err:e.s>=500||!e.s?'Não foi possível buscar perfis agora: o servidor não respondeu. Tente de novo em 1 minuto.':e.message,at:Date.now()}}const v=$('#q').value.trim();if(v&&fold(v.replace(/^@+/,''))===f)srch(v)},300)}
  const people=ps.length?'<div class="srh">Perfis</div>'+ps.slice(0,6).join(''):'';
  const wait=!sv&&k.length>=2?'<div class="em" style="border:0;padding:8px 12px;font-size:13px">Procurando perfis…</div>':sv&&sv.err&&!ps.length?`<div class="srh">Perfis</div><div class="em" style="border:0;padding:8px 12px;font-size:13px;color:#ff8a80">${E(sv.err)}</div>`:'';
- const tmw=tmLive?'<div class="em" style="border:0;padding:8px 12px;font-size:13px">Procurando no TMDB e na AniList…</div>':'';
+ const tmw=tmLive?'<div class="em" style="border:0;padding:8px 12px;font-size:13px">Procurando no TMDB, na AniList e na base de jogos…</div>':'';
  const none=!works&&!people&&!tmLive&&!(wait&&!sv)&&!(sv&&sv.err)&&FM?`<div class="em" style="border:0;padding:16px">Nenhum resultado para “${E(t)}”.</div>`:'';
  r.innerHTML=(at?people+(people?'':wait)+works:works+tmw+people+(people?'':sv&&sv.err?wait:works?'':wait))+none
   +(!at?`<div class="srf">${by.filme||FM?`<a href="#acervo-filme" onclick="FS.q=$('#q').value;FS.n=36;liveSearch();$('#q').value=''"><div>Ver todos os filmes com “${E(t)}” <span style="color:var(--ac)">em Filmes</span></div></a>`:''}<a href="#acervo" onclick="FS.q='';FS.g='';FS.y='';FS.n=36;$('#q').value=''"><div><span style="color:var(--ac)">Ver todo o catálogo</span></div></a><a href="#submit" onclick="$('#q').value=''"><div>${works?'Não achou o conteúdo?':'Não achou a obra?'} <span style="color:var(--ac)">Enviar conteúdo para análise</span></div></a></div>`:'');
@@ -1183,7 +1184,7 @@ function tpCand(){const c=TP.c,f=fold(TP.q.trim()),hit=x=>!f||fold(x.t).includes
  if(c==='serie'&&SR.length){const ids=new Set(a.map(x=>x.id));(f?SR.filter(hit):SR.filter(m=>m.vc>=300).sort((x,y)=>y.va*Math.log10(y.vc)-x.va*Math.log10(x.vc))).slice(0,30).forEach(m=>{const id=mkMovie(m);if(!ids.has(id)){ids.add(id);a.push(I[id])}})}
  if(c==='filme'&&FM){const ids=new Set(a.map(x=>x.id)),tt=new Set(a.flatMap(x=>[fold(x.t),x.o&&fold(x.o)])),h=hoje();(f?FM.filter(hit):FM.filter(m=>m.vc>=300&&!(m.r&&m.r>h)).sort((x,y)=>y.va*Math.log10(y.vc)-x.va*Math.log10(x.vc))).filter(m=>!tt.has(fold(m.t))&&!(m.o&&tt.has(fold(m.o)))).slice(0,30).forEach(m=>{const id=mkMovie(m);if(!ids.has(id)){ids.add(id);a.push(I[id])}})}
  const R=i=>(st.lib[i]||{}).r||0,P=x=>f?(fold(x.t)===f?0:fold(x.t).startsWith(f)?1:2):0,lv=TPX[c+'|'+f],L=Array.isArray(lv)?new Map(lv.map((m,n)=>[mid(m.h||m.t+m.y),n])):new Map(),V=x=>L.has(x.id)?L.get(x.id):999;
- return a.sort((x,y)=>(/^(anime|manga)$/.test(c)?V(x)-V(y):0)||P(x)-P(y)||R(y.id)-R(x.id)||(st.lib[y.id]?1:0)-(st.lib[x.id]?1:0)||(y.v||0)-(x.v||0)).slice(0,40)}
+ return a.sort((x,y)=>(/^(anime|manga|jogo)$/.test(c)?V(x)-V(y):0)||P(x)-P(y)||R(y.id)-R(x.id)||(st.lib[y.id]?1:0)-(st.lib[x.id]?1:0)||(y.v||0)-(x.v||0)).slice(0,40)}
 function tpRes(){const b=$('#tp-r');if(!b||!TP)return;const full=TP.l.length>=5,a=tpCand(),lv=TPX[TP.c+'|'+fold(TP.q.trim())],wait=(TP.c==='filme'||TP.c==='serie')&&!FM||lv==='…',lerr=typeof lv==='string'&&lv!=='…'?lv:'';
  if(wait&&!TPW)TPW=setInterval(()=>{if(!FM)return;clearInterval(TPW);TPW=0;tpRes()},300);
  b.innerHTML=a.map(x=>{const on=TP.l.includes(x.id);return`<button class="tpi ${on?'on':''}" onclick="tpTog('${x.id}')" ${!on&&full?'disabled title="Seu Top 5 está completo"':''} aria-pressed="${on}">${tpRow(x.id)}<i class="tg" aria-hidden="true">${on?'✓':'+'}</i></button>`}).join('')+(wait?`<div class="em">${lv==='…'?'Procurando…':'Carregando…'}</div>`:lerr&&!a.length?`<div class="em">${E(lerr)}</div>`:a.length?'':'<div class="em">Nada encontrado.</div>')}
@@ -1360,7 +1361,7 @@ function alObj(m){const an=m.type==='ANIME',sd=m.startDate||{},y=sd.year||'',dt=
  const n=an?m.episodes:m.chapters,ts=n?`${n} ${an?(n>1?'episódios':'episódio'):(n>1?'capítulos':'capítulo')}`:'';
  return{t:(m.title&&(m.title.english||m.title.romaji||m.title.native))||'Sem título',y,g:(m.genres||[]).map(g=>ALG[g]).filter(Boolean).slice(0,3),p:(m.coverImage||{}).large||'',d:m.description?alTxt(m.description):'',c:who.slice(0,an?2:1),h:(an?'ala:':'alm:')+m.id,va:m.averageScore?Math.round(m.averageScore)/10:0,vc:m.popularity||0,r:dt,o:(m.title&&(m.title.romaji||m.title.native))||'',ts}}
 const alType=t=>t==='manga'?'MANGA':'ANIME';
-async function alPage(t,o){const yr=String(o.y||''),ym=yr.match(/^(\d{4})(s?)$/),v={page:o.page||1,per:o.per||30,type:alType(t),sort:o.q&&!o.sort?['SEARCH_MATCH','POPULARITY_DESC']:[o.sort||'POPULARITY_DESC']};
+async function alPage(t,o){if(t==='jogo')return gmPage(o);const yr=String(o.y||''),ym=yr.match(/^(\d{4})(s?)$/),v={page:o.page||1,per:o.per||30,type:alType(t),sort:o.q&&!o.sort?['SEARCH_MATCH','POPULARITY_DESC']:[o.sort||'POPULARITY_DESC']};
  if(o.q)v.search=o.q;if(o.g&&ALGR[o.g])v.genre=ALGR[o.g];if(ym){const a=+ym[1],b=ym[2]?a+9:a;v.yg=(a-1)*10000+1231;v.yl=(b+1)*10000}
  /* sem ano escolhido: ordem por data ignora obras sem data e as ainda não lançadas */
  else if(/START_DATE/.test(v.sort[0])){const d=new Date();v.yg=10000000;v.yl=d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate()+1}
@@ -1369,31 +1370,31 @@ async function alPage(t,o){const yr=String(o.y||''),ym=yr.match(/^(\d{4})(s?)$/)
 /* catálogo */
 const AS={t:'',q:'',g:'',y:'',o:'pop',l:null,p:0,more:1,busy:0,err:'',key:'',hot:{}};
 function aniP(t){if(AS.t!==t)Object.assign(AS,{t,q:'',g:'',y:'',o:'pop',l:null,p:0,more:1,busy:0,err:'',key:''});alGo();
- const Y=new Date().getFullYear(),ys=[];for(let y=Y+1;y>=1940;y--)ys.push(y);const ds=[];for(let d=Math.floor(Y/10)*10;d>=1940;d-=10)ds.push(d);const an=t==='anime';
- return`<p class="mu" style="margin:8px 0 0;max-width:62ch">${an?'Busque e filtre animes de qualquer época e adicione à sua estante.':'Busque e filtre mangás, manhwas e light novels e adicione à sua estante.'} Abra uma obra para avaliar, favoritar e marcar o status.</p>
- <div class="fbar"><input id="aq" autocomplete="off" spellcheck="false" placeholder="${an?'Buscar anime… (ex.: Frieren, One Piece, Ghibli)':'Buscar mangá… (ex.: Berserk, Vagabond, Solo Leveling)'}" value="${E(AS.q)}" oninput="AS.q=this.value;clearTimeout(AS.tm);AS.tm=setTimeout(()=>{alGo(1);alRender()},400)">
+ const Y=new Date().getFullYear(),ys=[];for(let y=Y+1;y>=1940;y--)ys.push(y);const ds=[];for(let d=Math.floor(Y/10)*10;d>=1940;d-=10)ds.push(d);const an=t==='anime',gm=t==='jogo',GL=gm?GMG:Object.values(ALG);
+ return`<p class="mu" style="margin:8px 0 0;max-width:62ch">${gm?'Busque e filtre jogos de qualquer época e plataforma e adicione à sua estante.':an?'Busque e filtre animes de qualquer época e adicione à sua estante.':'Busque e filtre mangás, manhwas e light novels e adicione à sua estante.'} Abra uma obra para avaliar, favoritar e marcar o status.</p>
+ <div class="fbar"><input id="aq" autocomplete="off" spellcheck="false" placeholder="${gm?'Buscar jogo… (ex.: Zelda, Hades, Elden Ring)':an?'Buscar anime… (ex.: Frieren, One Piece, Ghibli)':'Buscar mangá… (ex.: Berserk, Vagabond, Solo Leveling)'}" value="${E(AS.q)}" oninput="AS.q=this.value;clearTimeout(AS.tm);AS.tm=setTimeout(()=>{alGo(1);alRender()},400)">
  <select onchange="AS.y=this.value;alGo(1);alRender()" aria-label="Ano"><option value="">Todos os anos</option>${ds.map(d=>`<option value="${d}s" ${AS.y===d+'s'?'selected':''}>Anos ${d}</option>`).join('')}${ys.map(y=>`<option ${AS.y==String(y)?'selected':''}>${y}</option>`).join('')}</select>
  <select onchange="AS.o=this.value;alGo(1);alRender()" aria-label="Ordenar"><option value="pop" ${AS.o==='pop'?'selected':''}>Mais populares</option><option value="top" ${AS.o==='top'?'selected':''}>Mais bem avaliados</option><option value="new" ${AS.o==='new'?'selected':''}>Mais novos</option><option value="old" ${AS.o==='old'?'selected':''}>Mais antigos</option></select></div>
- <div class="chips" style="margin-bottom:8px"><button class="btn ${AS.g?'':'on'}" onclick="AS.g='';alGo(1);alRender()">Todos os gêneros</button>${Object.values(ALG).map(g=>`<button class="btn ${AS.g===g?'on':''}" onclick="AS.g=AS.g==='${g}'?'':'${g}';alGo(1);alRender()">${g}</button>`).join('')}</div>
+ <div class="chips" style="margin-bottom:8px"><button class="btn ${AS.g?'':'on'}" onclick="AS.g='';alGo(1);alRender()">Todos os gêneros</button>${GL.map(g=>`<button class="btn ${AS.g===g?'on':''}" onclick="AS.g=AS.g==='${g}'?'':'${g}';alGo(1);alRender()">${g}</button>`).join('')}</div>
  <div id="ares">${alBody()}</div>
- <p class="mu fnote">Dados e capas de ${an?'animes':'mangás'} vêm da <a href="https://anilist.co/" target="_blank" rel="noopener" style="color:var(--ac)">AniList</a>. Sinopses em inglês, como estão na AniList.</p>`}
+ <p class="mu fnote">${gm?`Dados e capas de jogos vêm da ${GMS==='rawg'?'<a href="https://rawg.io/" target="_blank" rel="noopener" style="color:var(--ac)">RAWG</a>':'<a href="https://www.igdb.com/" target="_blank" rel="noopener" style="color:var(--ac)">IGDB</a>'}. Descrições em inglês, como estão lá.`:`Dados e capas de ${an?'animes':'mangás'} vêm da <a href="https://anilist.co/" target="_blank" rel="noopener" style="color:var(--ac)">AniList</a>. Sinopses em inglês, como estão na AniList.`}</p>`}
 function alKey(){return[AS.t,AS.q.trim(),AS.g,AS.y,AS.o].join('|')}
 async function alGo(reset){const key=alKey();if(reset||AS.key!==key)Object.assign(AS,{key,l:null,p:0,more:1,err:''});if(AS.busy||AS.l&&!reset)return;await alNext()}
 async function alNext(){if(AS.busy||!AS.more)return;const key=AS.key;AS.busy=1;AS.err='';alRender();
- const so={pop:'POPULARITY_DESC',top:'SCORE_DESC',new:'START_DATE_DESC',old:'START_DATE'}[AS.o];
+ const so=AS.t==='jogo'?AS.o:{pop:'POPULARITY_DESC',top:'SCORE_DESC',new:'START_DATE_DESC',old:'START_DATE'}[AS.o];
  try{const r=await alPage(AS.t,{q:AS.q.trim(),g:AS.g,y:AS.y,sort:so,page:AS.p+1});if(AS.key!==key)return;AS.p++;AS.more=r.more;const hs=new Set((AS.l||[]).map(m=>m.h));AS.l=(AS.l||[]).concat(r.l.filter(m=>!hs.has(m.h)))}
  catch(e){if(AS.key===key)AS.err=e.message}finally{if(AS.key===key)AS.busy=0}alRender()}
 function alBody(){const an=AS.t==='anime',q=AS.q.trim();let h='';
- if(!q&&!AS.g&&!AS.y&&AS.o==='pop'){const hot=AS.hot[AS.t];if(!hot)alHot(AS.t);h+=sec(an?'Em alta agora':'Mangás em alta',hot&&hot.l?`<div class="grid r1">${hot.l.slice(0,12).map(fcard).join('')}</div>`:hot&&hot.err?`<div class="em">${E(hot.err)}</div>`:`<div class="grid r1">${'<div class="sk"></div>'.repeat(12)}</div>`,'<small>Mais assistidos e lidos nesta semana</small>')}
+ if(!q&&!AS.g&&!AS.y&&AS.o==='pop'){const hot=AS.hot[AS.t];if(!hot)alHot(AS.t);h+=sec(AS.t==='jogo'?'Jogos em alta':an?'Em alta agora':'Mangás em alta',hot&&hot.l?`<div class="grid r1">${hot.l.slice(0,12).map(fcard).join('')}</div>`:hot&&hot.err?`<div class="em">${E(hot.err)}</div>`:`<div class="grid r1">${'<div class="sk"></div>'.repeat(12)}</div>`,`<small>${AS.t==='jogo'?'Lançamentos recentes mais aguardados':'Mais assistidos e lidos nesta semana'}</small>`)}
  const L=AS.l||[];
- h+=sec(q?'Resultados':'Catálogo',AS.err&&!L.length?`<div class="em">${E(AS.err)} <button class="btn" onclick="AS.err='';alNext()">Tentar de novo</button></div>`:!AS.l?fsk(12):L.length?`<div class="grid">${L.map(fcard).join('')}</div>${AS.more?`<p style="margin-top:18px;text-align:center"><button class="btn" ${AS.busy?'disabled':''} onclick="alNext()">${AS.busy?'Carregando…':'Carregar mais'}</button></p>`:''}${AS.err?`<div class="em">${E(AS.err)}</div>`:''}`:`<div class="em">Nenhum ${an?'anime':'mangá'} com esses filtros.</div>`);
+ h+=sec(q?'Resultados':'Catálogo',AS.err&&!L.length?`<div class="em">${E(AS.err)} <button class="btn" onclick="AS.err='';alNext()">Tentar de novo</button></div>`:!AS.l?fsk(12):L.length?`<div class="grid">${L.map(fcard).join('')}</div>${AS.more?`<p style="margin-top:18px;text-align:center"><button class="btn" ${AS.busy?'disabled':''} onclick="alNext()">${AS.busy?'Carregando…':'Carregar mais'}</button></p>`:''}${AS.err?`<div class="em">${E(AS.err)}</div>`:''}`:`<div class="em">Nenhum ${AS.t==='jogo'?'jogo':an?'anime':'mangá'} com esses filtros.</div>`);
  return h}
 function alRender(){const e=$('#ares');if(e)e.innerHTML=alBody()}
 async function alHot(t){if(AS.hot[t])return AS.hot[t];const o=AS.hot[t]={};try{o.l=(await alPage(t,{sort:'TRENDING_DESC',per:20})).l}catch(e){o.err=e.message}
- if(/^#acervo-(anime|manga)$/.test(location.hash))alRender();else if(!location.hash||location.hash==='#home')render();return o}
+ if(/^#acervo-(anime|manga|jogo)$/.test(location.hash))alRender();else if(!location.hash||location.hash==='#home')render();return o}
 /* detalhes na página da obra */
-async function alItem(id){const x=I[id],m=x&&/^al[am]:(\d+)$/.exec(x.h||'');if(!m||x.tmd)return;x.tmd=1;
- try{const d=await alQ(`query($id:Int){Media(id:$id){${ALF} description(asHtml:false)}}`,{id:+m[1]}),o=alObj(d.Media);
+async function alItem(id){const x=I[id],gm=x&&/^(igdb|rawg):\d+$/.test(x.h||''),m=x&&/^al[am]:(\d+)$/.exec(x.h||'');if(!m&&!gm||x.tmd)return;x.tmd=1;
+ try{const o=gm?await gmGet('item?id='+encodeURIComponent(x.h)):alObj((await alQ(`query($id:Int){Media(id:$id){${ALF} description(asHtml:false)}}`,{id:+m[1]})).Media);
   if(o.d)x.d=o.d;if(o.c.length)x.b=o.c.join(', ');if(o.g.length)x.g=o.g;if(!x.p&&o.p)x.p=o.p;if(o.ts)x.ts=o.ts;
   const c=st.cat.find(c=>c.id===id);if(c){Object.assign(c,x);sv()}if(location.hash==='#i-'+id)render()}catch(e){x.tmd=0}}
 /* busca do topo */
@@ -1409,7 +1410,7 @@ function epSet(id){const l=st.lib[id];if(!l)return;const n=k=>{const v=($('#ep-'
 /* Top 5: busca ao vivo (AniList para animes e mangás, TMDB para filmes e séries) */
 const TPX={};let TPLT=0;
 function tpLive(){clearTimeout(TPLT);if(!TP)return;const c=TP.c,q=TP.q.trim(),k=c+'|'+fold(q);
- const al=/^(anime|manga)$/.test(c),tm=/^(filme|serie)$/.test(c);if(!al&&!tm||TPX[k]&&TPX[k]!=='…'||!al&&q.length<2)return;
+ const al=/^(anime|manga|jogo)$/.test(c),tm=/^(filme|serie)$/.test(c);if(!al&&!tm||TPX[k]&&TPX[k]!=='…'||!al&&q.length<2)return;
  if(al&&typeof alPage!=='function')return;
  TPX[k]='…';tpRes();TPLT=setTimeout(async()=>{try{TPX[k]=al?(await alPage(c,q?{q,sort:'POPULARITY_DESC',per:30}:{sort:'POPULARITY_DESC',per:40})).l:(await tmGet(`search?type=${c==='serie'?'tv':'movie'}&q=${encodeURIComponent(q)}`)).results.map(rowsToObj)}
   catch(e){TPX[k]=e.s===503?[]:e.message}if(TP&&TP.c===c)tpRes()},q?350:0)}
@@ -1421,6 +1422,15 @@ function atvSide(us,fol,act){const me=atvMe(),n=k=>`${k} ${k===1?'atividade':'at
  const FN=FD.fn||8,seg=`<section class="pn"><b class="ats">Seguindo${fl.length?` <small class="mu">${fl.length}</small>`:''}</b>${fl.length?fl.slice(0,FN).map(({h,x})=>atvPRow(h,x,act[h]?n(act[h]):'',1)).join('')+(fl.length>FN?`<button class="btn atmr" onclick="FD.fn=${FN+20};render()">Ver mais ${fl.length-FN}</button>`:''):`<p class="mu" style="margin:6px 0 0;font-size:13px">${SES?'Você ainda não segue ninguém. Comece pelas sugestões abaixo.':'Entre na sua conta para seguir perfis.'}</p>`}</section>`;
  const sg=(FD.data.pp||[]).filter(p=>p.u!==me&&!fol.has(p.u)).slice(0,6),sug=`<section class="pn"><b class="ats">Sugestões para seguir</b>${sg.length?sg.map(p=>atvPRow(p.u,us[p.u],p.a?n(p.a):p.o?`${p.o} ${p.o===1?'obra':'obras'} na estante`:'perfil novo',0)).join(''):`<p class="mu" style="margin:6px 0 0;font-size:13px">Sem sugestões no momento. Procure perfis pela busca.</p>`}</section>`;
  return seg+sug}
+
+/* ===== Jogos: IGDB (ou RAWG) pelo servidor, com a chave guardada lá ===== */
+const GMG=['Ação','Aventura','RPG','Tiro','Estratégia','Plataforma','Luta','Corrida','Esportes','Simulação','Quebra-cabeça','Terror','Indie','Arcade','Visual novel','Cartas e tabuleiro'],GMQ={};let GMS;
+function gmGet(path){if(GMQ[path])return GMQ[path];const p=fetch(API+'/api/games/'+path).then(async r=>{const j=await r.json().catch(()=>null);if(!r.ok){const e=new Error(r.status===503?'A busca de jogos ainda não foi ligada no servidor.':j&&j.error||'A base de jogos não respondeu agora. Tente de novo.');e.s=r.status;throw e}return j});
+ GMQ[path]=p;p.catch(()=>delete GMQ[path]);return p}
+async function gmPage(o){const so={TRENDING_DESC:'trend',POPULARITY_DESC:'pop'}[o.sort]||o.sort||'pop',q=new URLSearchParams({page:o.page||1,per:Math.min(o.per||30,40),sort:so});if(o.q)q.set('q',o.q);if(o.g)q.set('genre',o.g);if(o.y)q.set('year',o.y);
+ const j=await gmGet('list?'+q);return{more:!!j.more,l:(j.results||[]).map(x=>({...x,c:Array.isArray(x.c)?x.c:[]}))}}
+/* descobre se o servidor tem jogos (IGDB, RAWG ou nada) */
+fetch(API+'/api/config').then(r=>r.json()).then(j=>{GMS=j&&j.games||null;if(!location.hash||location.hash==='#home'||/^#acervo-jogo/.test(location.hash))render()}).catch(()=>{GMS=null});
 </script>
 </body>
 </html>

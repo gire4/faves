@@ -10,6 +10,8 @@
 //   STATIC_DIR       pasta do site servida em / (padrão: a pasta acima de server/)
 //   TRUST_PROXY      "1" se o servidor roda atrás de um proxy (Render, Fly, Railway...)
 //   TMDB_TOKEN       Chave do TMDB (Token de leitura v4 ou chave v3) para a busca ao vivo de filmes e séries.
+//   IGDB_CLIENT_ID / IGDB_CLIENT_SECRET  app da Twitch (dev.twitch.tv) para a busca de jogos na IGDB.
+//   RAWG_KEY         chave da RAWG (rawg.io/apidocs): usada nos jogos quando a IGDB não está configurada.
 //   GOOGLE_CLIENT_ID ID de cliente OAuth do Google (Google Cloud > Credenciais). Sem ele, o
 //                    botão "Continuar com o Google" não aparece no site.
 //   PIX_KEY          chave Pix que recebe os cafés (CPF, CNPJ, e-mail, celular +55... ou aleatória)
@@ -24,6 +26,7 @@ import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { openStore } from './store.js';
 import { makeTmdb } from './tmdb.js';
+import { makeGames, GENEROS } from './games.js';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -154,6 +157,13 @@ async function tmdbCall(req, fn) {
   if (limited('tmdb:' + ip(req), 120, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
   try { return [200, await fn()]; }
   catch (e) { if (e instanceof HttpError) throw e; console.error('TMDB:', e.message); throw new HttpError(502, 'O TMDB não respondeu agora. Tente de novo.'); }
+}
+const GAMES = makeGames({ igdbId: process.env.IGDB_CLIENT_ID, igdbSecret: process.env.IGDB_CLIENT_SECRET, rawgKey: process.env.RAWG_KEY, igdbBase: process.env.IGDB_BASE || undefined, twitchBase: process.env.TWITCH_BASE || undefined, rawgBase: process.env.RAWG_BASE || undefined });
+async function gamesCall(req, fn) {
+  if (!GAMES.on) throw new HttpError(503, 'A busca de jogos ainda não está configurada no servidor.');
+  if (limited('games:' + ip(req), 120, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
+  try { return [200, await fn()]; }
+  catch (e) { if (e instanceof HttpError) throw e; console.error('Jogos:', e.message); throw new HttpError(502, 'A base de jogos não respondeu agora. Tente de novo.'); }
 }
 const pageNum = v => Math.min(Math.max(parseInt(v, 10) || 1, 1), 500);
 const GOOGLE_IDS = (process.env.GOOGLE_CLIENT_ID || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -298,7 +308,7 @@ const routes = {
   },
 
   // o site pergunta o que está ligado (hoje: só o ID de cliente do Google, que é público)
-  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on }],
+  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on, games: GAMES.src }],
   'GET /api/tmdb/search': async (req, a, url) => {
     const q = str(url.searchParams.get('q')).trim().slice(0, 100);
     if (q.length < 2) throw new HttpError(400, 'Digite pelo menos 2 letras.');
@@ -309,6 +319,19 @@ const routes = {
     if (year && !/^(18|19|20)\d{2}s?$/.test(year)) throw new HttpError(400, 'Ano inválido.');
     if (!['pop', 'new', 'old', 'top'].includes(sort)) throw new HttpError(400, 'Ordem inválida.');
     return tmdbCall(req, () => TMDB.discover(tmdbType(sp.get('type')), { year, genre: str(sp.get('genre')).slice(0, 40), sort, p: pageNum(sp.get('page')) }));
+  },
+  'GET /api/games/list': async (req, a, url) => {
+    const sp = url.searchParams, q = str(sp.get('q')).trim().slice(0, 100), year = str(sp.get('year')), sort = str(sp.get('sort')) || 'pop', genre = str(sp.get('genre'));
+    if (year && !/^(19|20)\d{2}s?$/.test(year)) throw new HttpError(400, 'Ano inválido.');
+    if (!['pop', 'new', 'old', 'top', 'trend'].includes(sort)) throw new HttpError(400, 'Ordem inválida.');
+    if (genre && !GENEROS[genre]) throw new HttpError(400, 'Gênero inválido.');
+    const per = Math.min(Math.max(parseInt(sp.get('per'), 10) || 30, 1), 40);
+    return gamesCall(req, () => GAMES.list({ q, genre, year, sort, page: Math.min(pageNum(sp.get('page')), 100), per }));
+  },
+  'GET /api/games/item': async (req, a, url) => {
+    const id = str(url.searchParams.get('id'));
+    if (!/^(igdb|rawg):\d{1,10}$/.test(id)) throw new HttpError(400, 'Jogo inválido.');
+    return gamesCall(req, async () => { const g = await GAMES.item(id); if (!g) throw new HttpError(404, 'Jogo não encontrado.'); return g; });
   },
   'GET /api/tmdb/item': async (req, a, url) => {
     const id = str(url.searchParams.get('id'));
@@ -566,7 +589,7 @@ async function serveAvatar(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]), 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
-const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item']);
+const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item']);
 
 // ---------- arquivos do site ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp' };
