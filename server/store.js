@@ -40,6 +40,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT ''
 ALTER TABLE users ADD COLUMN IF NOT EXISTS search_key TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_sub);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS device TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_at BIGINT NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS comments (
   id SERIAL PRIMARY KEY,
   review_user TEXT NOT NULL,
@@ -70,7 +72,11 @@ CREATE INDEX IF NOT EXISTS comments_review ON comments(review_user, review_key);
     setDisplayName: (dn, id, key) => run('UPDATE users SET display_name = $1, search_key = $3 WHERE id = $2', [dn, id, key]),
     setBio: (bio, id) => run('UPDATE users SET bio = $1 WHERE id = $2', [bio, id]),
     setPass: (pass, id) => run('UPDATE users SET pass = $1 WHERE id = $2', [pass, id]),
-    addSession: (h, uid, now, exp) => run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ($1,$2,$3,$4)', [h, uid, now, exp]),
+    addSession: (h, uid, now, exp, dev) => run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, device, last_at) VALUES ($1,$2,$3,$4,$5,$3)', [h, uid, now, exp, dev || '']),
+    touchSession: (h, now) => run('UPDATE sessions SET last_at = $2 WHERE token_hash = $1', [h, now]),
+    sessionsOf: async uid => (await pool.query('SELECT token_hash, device, created_at, last_at, expires_at FROM sessions WHERE user_id = $1 ORDER BY last_at DESC', [uid])).rows.map(row),
+    setEmail: (e, id) => run('UPDATE users SET email = $1 WHERE id = $2', [e, id]),
+    delUser: id => run('DELETE FROM users WHERE id = $1', [id]),
     session: h => one('SELECT * FROM sessions WHERE token_hash = $1', [h]),
     delSession: h => run('DELETE FROM sessions WHERE token_hash = $1', [h]),
     delOtherSessions: (uid, h) => run('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [uid, h]),
@@ -132,6 +138,8 @@ CREATE TABLE IF NOT EXISTS states (
   if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'google_sub'))
     db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_sub)');
+  if (!db.prepare('PRAGMA table_info(sessions)').all().some(c => c.name === 'device'))
+    db.exec("ALTER TABLE sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''; ALTER TABLE sessions ADD COLUMN last_at INTEGER NOT NULL DEFAULT 0");
   const p = sql => db.prepare(sql);
   const s = {
     userByLogin: p('SELECT * FROM users WHERE username_lc = ? OR email = ?'),
@@ -150,7 +158,11 @@ CREATE TABLE IF NOT EXISTS states (
     setDisplayName: p('UPDATE users SET display_name = ?, search_key = ? WHERE id = ?'),
     setBio: p('UPDATE users SET bio = ? WHERE id = ?'),
     setPass: p('UPDATE users SET pass = ? WHERE id = ?'),
-    addSession: p('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'),
+    addSession: p('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, device, last_at) VALUES (?1, ?2, ?3, ?4, ?5, ?3)'),
+    touchSession: p('UPDATE sessions SET last_at = ? WHERE token_hash = ?'),
+    sessionsOf: p('SELECT token_hash, device, created_at, last_at, expires_at FROM sessions WHERE user_id = ? ORDER BY last_at DESC'),
+    setEmail: p('UPDATE users SET email = ? WHERE id = ?'),
+    delUser: p('DELETE FROM users WHERE id = ?'),
     session: p('SELECT * FROM sessions WHERE token_hash = ?'),
     delSession: p('DELETE FROM sessions WHERE token_hash = ?'),
     delOtherSessions: p('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?'),
@@ -182,7 +194,11 @@ CREATE TABLE IF NOT EXISTS states (
     setDisplayName: async (dn, id, key) => { s.setDisplayName.run(dn, key, id); },
     setBio: async (bio, id) => { s.setBio.run(bio, id); },
     setPass: async (pass, id) => { s.setPass.run(pass, id); },
-    addSession: async (...a) => { s.addSession.run(...a); },
+    addSession: async (h, uid, now, exp, dev) => { s.addSession.run(h, uid, now, exp, dev || ''); },
+    touchSession: async (h, now) => { s.touchSession.run(now, h); },
+    sessionsOf: async uid => s.sessionsOf.all(uid).map(row),
+    setEmail: async (e, id) => { s.setEmail.run(e, id); },
+    delUser: async id => { s.delUser.run(id); },
     session: async h => row(s.session.get(h)),
     delSession: async h => { s.delSession.run(h); },
     delOtherSessions: async (uid, h) => { s.delOtherSessions.run(uid, h); },

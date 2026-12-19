@@ -85,10 +85,17 @@ async function checkPassword(pw, stored) {
 const DUMMY_HASH = await hashPassword(crypto.randomBytes(12).toString('hex'));
 
 const sha = t => crypto.createHash('sha256').update(t).digest('hex');
-async function newSession(userId) {
+// nome do aparelho a partir do navegador (só isso é guardado: nada de IP)
+export function deviceName(ua) {
+  ua = String(ua || '');
+  const b = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /Firefox\/|FxiOS/.test(ua) ? 'Firefox' : /Chrome\/|CriOS/.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  const o = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : '';
+  return [b, o].filter(Boolean).join(' no ') || 'Aparelho desconhecido';
+}
+async function newSession(userId, req) {
   const token = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
-  await db.addSession(sha(token), userId, now, now + SESSION_DAYS * 864e5);
+  await db.addSession(sha(token), userId, now, now + SESSION_DAYS * 864e5, req ? deviceName(req.headers['user-agent']) : '');
   return token;
 }
 async function auth(req) {
@@ -97,6 +104,7 @@ async function auth(req) {
   const s = await db.session(sha(m[1]));
   if (!s || s.expires_at < Date.now()) return null;
   const user = await db.userById(s.user_id);
+  if (user && Date.now() - Number(s.last_at || 0) > 5 * 60e3) db.touchSession(s.token_hash, Date.now()).catch(() => {});
   return user ? { user, tokenHash: s.token_hash } : null;
 }
 setInterval(() => db && db.delExpired(Date.now()).catch(e => console.error(hideUrls(e.message))), 36e5).unref();
@@ -290,7 +298,7 @@ const routes = {
       await db.putState(id, JSON.stringify(b.state), now);
       state = { data: b.state, updatedAt: now };
     }
-    return [201, { token: await newSession(id), user: publicUser(await db.userById(id)), state }];
+    return [201, { token: await newSession(id, req), user: publicUser(await db.userById(id)), state }];
   },
 
   'POST /api/login': async (req) => {
@@ -304,7 +312,7 @@ const routes = {
     if (!user || !ok) throw new HttpError(401, 'Usuário ou senha incorretos.');
     clearLimit(accKey);
     const s = await db.getState(user.id);
-    return [200, { token: await newSession(user.id), user: publicUser(user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
+    return [200, { token: await newSession(user.id, req), user: publicUser(user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
   },
 
   // o site pergunta o que está ligado (hoje: só o ID de cliente do Google, que é público)
@@ -347,7 +355,7 @@ const routes = {
     const g = await verifyGoogle(str(b.credential).slice(0, 8192));
     const loginWith = async user => {
       const s = await db.getState(user.id);
-      return [200, { token: await newSession(user.id), user: publicUser(user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
+      return [200, { token: await newSession(user.id, req), user: publicUser(user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
     };
     let user = await db.userByGoogle(g.sub);
     if (user) return loginWith(user);
@@ -381,7 +389,7 @@ const routes = {
       await db.putState(id, JSON.stringify(b.state), now);
       state = { data: b.state, updatedAt: now };
     }
-    return [201, { token: await newSession(id), user: publicUser(await db.userById(id)), state }];
+    return [201, { token: await newSession(id, req), user: publicUser(await db.userById(id)), state }];
   },
 
   'POST /api/logout': async (req) => {
@@ -445,6 +453,52 @@ const routes = {
     if (next.length > 200) throw new HttpError(400, 'Senha longa demais.');
     await db.setPass(await hashPassword(next), a.user.id);
     await db.delOtherSessions(a.user.id, a.tokenHash); // sai dos outros aparelhos
+    return [204];
+  },
+
+  // ---------- segurança da conta ----------
+  'GET /api/sessions': async (req, a) => {
+    const now = Date.now();
+    const l = (await db.sessionsOf(a.user.id)).filter(x => Number(x.expires_at) > now);
+    return [200, { sessions: l.map(x => ({ id: x.token_hash.slice(0, 16), device: x.device || 'Aparelho desconhecido', createdAt: Number(x.created_at), lastAt: Number(x.last_at) || Number(x.created_at), current: x.token_hash === a.tokenHash })) }];
+  },
+  'DELETE /api/sessions': async (req, a, url) => {
+    const id = str(url.searchParams.get('id'));
+    if (id === 'others') { await db.delOtherSessions(a.user.id, a.tokenHash); return [204]; }
+    if (!/^[0-9a-f]{16}$/.test(id)) throw new HttpError(400, 'Aparelho inválido.');
+    const s = (await db.sessionsOf(a.user.id)).find(x => x.token_hash.startsWith(id));
+    if (!s) throw new HttpError(404, 'Esse aparelho já saiu da conta.');
+    if (s.token_hash === a.tokenHash) throw new HttpError(400, 'Para sair deste aparelho, use "Sair da conta".');
+    await db.delSession(s.token_hash);
+    return [204];
+  },
+  'PUT /api/email': async (req, a) => {
+    if (limited('email:' + a.user.id, 6, 9e5)) throw new HttpError(429, 'Muitas tentativas. Aguarde alguns minutos.');
+    const b = await readJson(req);
+    const email = str(b.email).trim().toLowerCase();
+    if (!hasPassword(a.user)) throw new HttpError(403, 'Crie uma senha antes de trocar o e-mail.');
+    if (!(await checkPassword(str(b.password).slice(0, 200), a.user.pass))) throw new HttpError(403, 'A senha está errada.');
+    if (!EMAIL_RE.test(email) || email.length > 254) throw new HttpError(400, 'Digite um e-mail válido.');
+    if (email === a.user.email) throw new HttpError(400, 'Esse já é o seu e-mail.');
+    if (await db.userByEmail(email)) throw new HttpError(409, 'Esse e-mail já está cadastrado em outra conta.');
+    try { await db.setEmail(email, a.user.id); }
+    catch (e) { if (/UNIQUE|duplicate key/i.test(e.message)) throw new HttpError(409, 'Esse e-mail já está cadastrado em outra conta.'); throw e; }
+    await db.delOtherSessions(a.user.id, a.tokenHash);
+    return [200, { user: publicUser(await db.userById(a.user.id)) }];
+  },
+  'GET /api/export': async (req, a) => {
+    if (limited('export:' + a.user.id, 10, 36e5)) throw new HttpError(429, 'Muitos downloads seguidos. Tente mais tarde.');
+    const s = await db.getState(a.user.id);
+    const u = a.user;
+    return [200, { exportadoEm: new Date().toISOString(), conta: { usuario: u.username, nome: u.display_name || u.username, email: u.email, bio: u.bio, criadaEm: new Date(Number(u.created_at)).toISOString(), google: !!u.google_sub }, estante: s ? JSON.parse(s.data) : null }];
+  },
+  'POST /api/account/delete': async (req, a) => {
+    if (limited('del:' + a.user.id, 6, 9e5)) throw new HttpError(429, 'Muitas tentativas. Aguarde alguns minutos.');
+    const b = await readJson(req);
+    if (cleanHandle(b.confirm) !== a.user.username_lc) throw new HttpError(400, 'Digite o seu @ para confirmar.');
+    if (hasPassword(a.user) && !(await checkPassword(str(b.password).slice(0, 200), a.user.pass))) throw new HttpError(403, 'A senha está errada.');
+    await db.delUser(a.user.id); // apaga junto as sessões, a estante e os comentários
+    feedCache = null;
     return [204];
   },
 };
