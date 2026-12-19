@@ -60,7 +60,30 @@ CREATE TABLE IF NOT EXISTS email_tokens (
   created_at BIGINT NOT NULL,
   expires_at BIGINT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, kind);`);
+CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, kind);
+CREATE TABLE IF NOT EXISTS moderators (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  perms TEXT NOT NULL DEFAULT '',
+  added_by INTEGER,
+  created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS submissions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  cat TEXT NOT NULL,
+  title TEXT NOT NULL,
+  year TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT '',
+  descr TEXT NOT NULL DEFAULT '',
+  link TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  reason TEXT NOT NULL DEFAULT '',
+  reviewer_id INTEGER,
+  created_at BIGINT NOT NULL,
+  reviewed_at BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS submissions_status ON submissions(status, created_at);
+CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);`);
   const one = async (sql, args) => row((await pool.query(sql, args)).rows[0]);
   const run = (sql, args) => pool.query(sql, args);
   return {
@@ -102,6 +125,20 @@ CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, kind);`);
     commentById: id => one('SELECT * FROM comments WHERE id = $1', [id]),
     delComment: id => run('DELETE FROM comments WHERE id = $1', [id]),
     commentCounts: async () => (await pool.query('SELECT review_user, review_key, COUNT(*)::int AS n FROM comments GROUP BY review_user, review_key')).rows,
+    mods: async () => (await pool.query('SELECT m.user_id, m.perms, m.created_at, u.username, u.display_name FROM moderators m JOIN users u ON u.id = m.user_id ORDER BY m.created_at')).rows.map(row),
+    modOf: uid => one('SELECT * FROM moderators WHERE user_id = $1', [uid]),
+    setMod: (uid, perms, by, now) => run(`INSERT INTO moderators (user_id, perms, added_by, created_at) VALUES ($1,$2,$3,$4)
+      ON CONFLICT (user_id) DO UPDATE SET perms = EXCLUDED.perms`, [uid, perms, by, now]),
+    delMod: uid => run('DELETE FROM moderators WHERE user_id = $1', [uid]),
+    addSub: async (uid, c, t, y, au, d, l, now) => (await one('INSERT INTO submissions (user_id, cat, title, year, author, descr, link, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id', [uid, c, t, y, au, d, l, now])).id,
+    subById: id => one('SELECT s.*, u.username, u.display_name, r.username AS reviewer FROM submissions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN users r ON r.id = s.reviewer_id WHERE s.id = $1', [id]),
+    subs: async (st, limit) => (await pool.query('SELECT s.*, u.username, u.display_name, r.username AS reviewer FROM submissions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN users r ON r.id = s.reviewer_id WHERE s.status = $1 ORDER BY s.created_at DESC LIMIT $2', [st, limit])).rows.map(row),
+    subsOf: async uid => (await pool.query('SELECT s.*, u.username, u.display_name, r.username AS reviewer FROM submissions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN users r ON r.id = s.reviewer_id WHERE s.user_id = $1 ORDER BY s.created_at DESC LIMIT 100', [uid])).rows.map(row),
+    pendingOf: async uid => Number((await one("SELECT COUNT(*) AS n FROM submissions WHERE user_id = $1 AND status = 'pending'", [uid])).n),
+    subCounts: async () => (await pool.query('SELECT status, COUNT(*)::int AS n FROM submissions GROUP BY status')).rows,
+    decideSub: (id, st, reason, rid, now) => run('UPDATE submissions SET status = $2, reason = $3, reviewer_id = $4, reviewed_at = $5 WHERE id = $1', [id, st, reason, rid, now]),
+    editSub: (id, c, t, y, au, d) => run('UPDATE submissions SET cat = $2, title = $3, year = $4, author = $5, descr = $6 WHERE id = $1', [id, c, t, y, au, d]),
+    recentComments: async limit => (await pool.query('SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id ORDER BY c.created_at DESC LIMIT $1', [limit])).rows.map(row),
     recentStates: async limit => (await pool.query('SELECT u.username, u.display_name, s.data, s.updated_at FROM states s JOIN users u ON u.id = s.user_id ORDER BY s.updated_at DESC LIMIT $1', [limit])).rows,
     putState: (uid, data, now) => run(`INSERT INTO states (user_id, data, updated_at) VALUES ($1,$2,$3)
       ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`, [uid, data, now]),
@@ -164,6 +201,29 @@ CREATE TABLE IF NOT EXISTS states (
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, kind);`);
+  db.exec(`CREATE TABLE IF NOT EXISTS moderators (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  perms TEXT NOT NULL DEFAULT '',
+  added_by INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS submissions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  cat TEXT NOT NULL,
+  title TEXT NOT NULL,
+  year TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT '',
+  descr TEXT NOT NULL DEFAULT '',
+  link TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  reason TEXT NOT NULL DEFAULT '',
+  reviewer_id INTEGER,
+  created_at INTEGER NOT NULL,
+  reviewed_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS submissions_status ON submissions(status, created_at);
+CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);`);
   if (!db.prepare('PRAGMA table_info(sessions)').all().some(c => c.name === 'device'))
     db.exec("ALTER TABLE sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''; ALTER TABLE sessions ADD COLUMN last_at INTEGER NOT NULL DEFAULT 0");
   const p = sql => db.prepare(sql);
@@ -204,6 +264,20 @@ CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, kind);`);
     commentById: p('SELECT * FROM comments WHERE id = ?'),
     delComment: p('DELETE FROM comments WHERE id = ?'),
     commentCounts: p('SELECT review_user, review_key, COUNT(*) AS n FROM comments GROUP BY review_user, review_key'),
+    mods: p('SELECT m.user_id, m.perms, m.created_at, u.username, u.display_name FROM moderators m JOIN users u ON u.id = m.user_id ORDER BY m.created_at'),
+    modOf: p('SELECT * FROM moderators WHERE user_id = ?'),
+    setMod: p(`INSERT INTO moderators (user_id, perms, added_by, created_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET perms = excluded.perms`),
+    delMod: p('DELETE FROM moderators WHERE user_id = ?'),
+    addSub: p('INSERT INTO submissions (user_id, cat, title, year, author, descr, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+    subById: p('SELECT s.*, u.username, u.display_name, r.username AS reviewer FROM submissions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN users r ON r.id = s.reviewer_id WHERE s.id = ?'),
+    subs: p('SELECT s.*, u.username, u.display_name, r.username AS reviewer FROM submissions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN users r ON r.id = s.reviewer_id WHERE s.status = ? ORDER BY s.created_at DESC LIMIT ?'),
+    subsOf: p('SELECT s.*, u.username, u.display_name, r.username AS reviewer FROM submissions s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN users r ON r.id = s.reviewer_id WHERE s.user_id = ? ORDER BY s.created_at DESC LIMIT 100'),
+    pendingOf: p("SELECT COUNT(*) AS n FROM submissions WHERE user_id = ? AND status = 'pending'"),
+    subCounts: p('SELECT status, COUNT(*) AS n FROM submissions GROUP BY status'),
+    decideSub: p('UPDATE submissions SET status = ?, reason = ?, reviewer_id = ?, reviewed_at = ? WHERE id = ?'),
+    editSub: p('UPDATE submissions SET cat = ?, title = ?, year = ?, author = ?, descr = ? WHERE id = ?'),
+    recentComments: p('SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id ORDER BY c.created_at DESC LIMIT ?'),
     recentStates: p('SELECT u.username, u.display_name, s.data, s.updated_at FROM states s JOIN users u ON u.id = s.user_id ORDER BY s.updated_at DESC LIMIT ?'),
     putState: p(`INSERT INTO states (user_id, data, updated_at) VALUES (?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`),
@@ -246,6 +320,19 @@ CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, kind);`);
     commentById: async id => row(s.commentById.get(id)),
     delComment: async id => { s.delComment.run(id); },
     commentCounts: async () => s.commentCounts.all().map(x => ({ ...x, n: Number(x.n) })),
+    mods: async () => s.mods.all().map(row),
+    modOf: async uid => row(s.modOf.get(uid)),
+    setMod: async (uid, perms, by, now) => { s.setMod.run(uid, perms, by, now); },
+    delMod: async uid => { s.delMod.run(uid); },
+    addSub: async (...a) => Number(s.addSub.run(...a).lastInsertRowid),
+    subById: async id => row(s.subById.get(id)),
+    subs: async (st, limit) => s.subs.all(st, limit).map(row),
+    subsOf: async uid => s.subsOf.all(uid).map(row),
+    pendingOf: async uid => Number(s.pendingOf.get(uid).n),
+    subCounts: async () => s.subCounts.all().map(x => ({ ...x, n: Number(x.n) })),
+    decideSub: async (id, st, reason, rid, now) => { s.decideSub.run(st, reason, rid, now, id); },
+    editSub: async (id, c, t, y, au, d) => { s.editSub.run(c, t, y, au, d, id); },
+    recentComments: async limit => s.recentComments.all(limit).map(row),
     putState: async (...a) => { s.putState.run(...a); },
     close: async () => db.close(),
   };
