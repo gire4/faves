@@ -83,7 +83,21 @@ CREATE TABLE IF NOT EXISTS submissions (
   reviewed_at BIGINT NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS submissions_status ON submissions(status, created_at);
-CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);`);
+CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);
+ALTER TABLE comments ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ok';
+ALTER TABLE comments ADD COLUMN IF NOT EXISTS flag TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS review_flags (
+  review_user TEXT NOT NULL,
+  review_key TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  excerpt TEXT NOT NULL DEFAULT '',
+  item TEXT NOT NULL DEFAULT '',
+  created_at BIGINT NOT NULL,
+  reviewer_id INTEGER,
+  PRIMARY KEY (review_user, review_key)
+);`);
   const one = async (sql, args) => row((await pool.query(sql, args)).rows[0]);
   const run = (sql, args) => pool.query(sql, args);
   return {
@@ -120,11 +134,21 @@ CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);`);
     delOtherSessions: (uid, h) => run('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [uid, h]),
     delExpired: now => run('DELETE FROM sessions WHERE expires_at < $1', [now]),
     getState: uid => one('SELECT data, updated_at FROM states WHERE user_id = $1', [uid]),
-    addComment: async (ru, rk, aid, body, now) => (await one('INSERT INTO comments (review_user, review_key, author_id, body, created_at) VALUES ($1,$2,$3,$4,$5) RETURNING id', [ru, rk, aid, body, now])).id,
-    comments: async (ru, rk) => (await pool.query('SELECT c.id, c.body, c.created_at, c.author_id, u.username, u.display_name, s.data FROM comments c JOIN users u ON u.id = c.author_id LEFT JOIN states s ON s.user_id = c.author_id WHERE c.review_user = $1 AND c.review_key = $2 ORDER BY c.created_at, c.id LIMIT 500', [ru, rk])).rows.map(row),
+    addComment: async (ru, rk, aid, body, now, st, flag) => (await one('INSERT INTO comments (review_user, review_key, author_id, body, created_at, status, flag) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [ru, rk, aid, body, now, st || 'ok', flag || ''])).id,
+    comments: async (ru, rk) => (await pool.query('SELECT c.id, c.body, c.created_at, c.author_id, c.status, u.username, u.display_name, s.data FROM comments c JOIN users u ON u.id = c.author_id LEFT JOIN states s ON s.user_id = c.author_id WHERE c.review_user = $1 AND c.review_key = $2 ORDER BY c.created_at, c.id LIMIT 500', [ru, rk])).rows.map(row),
     commentById: id => one('SELECT * FROM comments WHERE id = $1', [id]),
     delComment: id => run('DELETE FROM comments WHERE id = $1', [id]),
-    commentCounts: async () => (await pool.query('SELECT review_user, review_key, COUNT(*)::int AS n FROM comments GROUP BY review_user, review_key')).rows,
+    commentCounts: async () => (await pool.query("SELECT review_user, review_key, COUNT(*)::int AS n FROM comments WHERE status = 'ok' GROUP BY review_user, review_key")).rows,
+    heldComments: async () => (await pool.query("SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, c.flag, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id WHERE c.status = 'held' ORDER BY c.created_at LIMIT 300")).rows.map(row),
+    setCommentStatus: (id, st) => run('UPDATE comments SET status = $2 WHERE id = $1', [id, st]),
+    flagsOf: async ru => (await pool.query('SELECT * FROM review_flags WHERE review_user = $1', [ru])).rows.map(row),
+    flag: (ru, rk) => one('SELECT * FROM review_flags WHERE review_user = $1 AND review_key = $2', [ru, rk]),
+    putFlag: (ru, rk, h, st, reason, ex, item, now) => run(`INSERT INTO review_flags (review_user, review_key, hash, status, reason, excerpt, item, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+      ON CONFLICT (review_user, review_key) DO UPDATE SET hash = EXCLUDED.hash, status = EXCLUDED.status, reason = EXCLUDED.reason, excerpt = EXCLUDED.excerpt, item = EXCLUDED.item, created_at = EXCLUDED.created_at, reviewer_id = NULL`, [ru, rk, h, st, reason, ex, item, now]),
+    setFlag: (ru, rk, st, rid) => run('UPDATE review_flags SET status = $3, reviewer_id = $4 WHERE review_user = $1 AND review_key = $2', [ru, rk, st, rid]),
+    delFlag: (ru, rk) => run('DELETE FROM review_flags WHERE review_user = $1 AND review_key = $2', [ru, rk]),
+    flagsByStatus: async st => (await pool.query('SELECT * FROM review_flags WHERE status = $1 ORDER BY created_at LIMIT 300', [st])).rows.map(row),
+    hiddenFlags: async () => (await pool.query("SELECT review_user, review_key, status FROM review_flags WHERE status <> 'ok'")).rows,
     mods: async () => (await pool.query('SELECT m.user_id, m.perms, m.created_at, u.username, u.display_name FROM moderators m JOIN users u ON u.id = m.user_id ORDER BY m.created_at')).rows.map(row),
     modOf: uid => one('SELECT * FROM moderators WHERE user_id = $1', [uid]),
     setMod: (uid, perms, by, now) => run(`INSERT INTO moderators (user_id, perms, added_by, created_at) VALUES ($1,$2,$3,$4)
@@ -138,7 +162,7 @@ CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);`);
     subCounts: async () => (await pool.query('SELECT status, COUNT(*)::int AS n FROM submissions GROUP BY status')).rows,
     decideSub: (id, st, reason, rid, now) => run('UPDATE submissions SET status = $2, reason = $3, reviewer_id = $4, reviewed_at = $5 WHERE id = $1', [id, st, reason, rid, now]),
     editSub: (id, c, t, y, au, d) => run('UPDATE submissions SET cat = $2, title = $3, year = $4, author = $5, descr = $6 WHERE id = $1', [id, c, t, y, au, d]),
-    recentComments: async limit => (await pool.query('SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id ORDER BY c.created_at DESC LIMIT $1', [limit])).rows.map(row),
+    recentComments: async limit => (await pool.query("SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id WHERE c.status = 'ok' ORDER BY c.created_at DESC LIMIT $1", [limit])).rows.map(row),
     recentStates: async limit => (await pool.query('SELECT u.username, u.display_name, s.data, s.updated_at FROM states s JOIN users u ON u.id = s.user_id ORDER BY s.updated_at DESC LIMIT $1', [limit])).rows,
     putState: (uid, data, now) => run(`INSERT INTO states (user_id, data, updated_at) VALUES ($1,$2,$3)
       ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`, [uid, data, now]),
@@ -224,6 +248,20 @@ CREATE TABLE IF NOT EXISTS submissions (
 );
 CREATE INDEX IF NOT EXISTS submissions_status ON submissions(status, created_at);
 CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);`);
+  if (!db.prepare('PRAGMA table_info(comments)').all().some(c => c.name === 'status'))
+    db.exec("ALTER TABLE comments ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'; ALTER TABLE comments ADD COLUMN flag TEXT NOT NULL DEFAULT ''");
+  db.exec(`CREATE TABLE IF NOT EXISTS review_flags (
+  review_user TEXT NOT NULL,
+  review_key TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  excerpt TEXT NOT NULL DEFAULT '',
+  item TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  reviewer_id INTEGER,
+  PRIMARY KEY (review_user, review_key)
+);`);
   if (!db.prepare('PRAGMA table_info(sessions)').all().some(c => c.name === 'device'))
     db.exec("ALTER TABLE sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''; ALTER TABLE sessions ADD COLUMN last_at INTEGER NOT NULL DEFAULT 0");
   const p = sql => db.prepare(sql);
@@ -259,11 +297,21 @@ CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);`);
     delOtherSessions: p('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?'),
     delExpired: p('DELETE FROM sessions WHERE expires_at < ?'),
     getState: p('SELECT data, updated_at FROM states WHERE user_id = ?'),
-    addComment: p('INSERT INTO comments (review_user, review_key, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)'),
-    comments: p('SELECT c.id, c.body, c.created_at, c.author_id, u.username, u.display_name, s.data FROM comments c JOIN users u ON u.id = c.author_id LEFT JOIN states s ON s.user_id = c.author_id WHERE c.review_user = ? AND c.review_key = ? ORDER BY c.created_at, c.id LIMIT 500'),
+    addComment: p('INSERT INTO comments (review_user, review_key, author_id, body, created_at, status, flag) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    comments: p('SELECT c.id, c.body, c.created_at, c.author_id, c.status, u.username, u.display_name, s.data FROM comments c JOIN users u ON u.id = c.author_id LEFT JOIN states s ON s.user_id = c.author_id WHERE c.review_user = ? AND c.review_key = ? ORDER BY c.created_at, c.id LIMIT 500'),
     commentById: p('SELECT * FROM comments WHERE id = ?'),
     delComment: p('DELETE FROM comments WHERE id = ?'),
-    commentCounts: p('SELECT review_user, review_key, COUNT(*) AS n FROM comments GROUP BY review_user, review_key'),
+    commentCounts: p("SELECT review_user, review_key, COUNT(*) AS n FROM comments WHERE status = 'ok' GROUP BY review_user, review_key"),
+    heldComments: p("SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, c.flag, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id WHERE c.status = 'held' ORDER BY c.created_at LIMIT 300"),
+    setCommentStatus: p('UPDATE comments SET status = ? WHERE id = ?'),
+    flagsOf: p('SELECT * FROM review_flags WHERE review_user = ?'),
+    flag: p('SELECT * FROM review_flags WHERE review_user = ? AND review_key = ?'),
+    putFlag: p(`INSERT INTO review_flags (review_user, review_key, hash, status, reason, excerpt, item, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(review_user, review_key) DO UPDATE SET hash = excluded.hash, status = excluded.status, reason = excluded.reason, excerpt = excluded.excerpt, item = excluded.item, created_at = excluded.created_at, reviewer_id = NULL`),
+    setFlag: p('UPDATE review_flags SET status = ?, reviewer_id = ? WHERE review_user = ? AND review_key = ?'),
+    delFlag: p('DELETE FROM review_flags WHERE review_user = ? AND review_key = ?'),
+    flagsByStatus: p('SELECT * FROM review_flags WHERE status = ? ORDER BY created_at LIMIT 300'),
+    hiddenFlags: p("SELECT review_user, review_key, status FROM review_flags WHERE status <> 'ok'"),
     mods: p('SELECT m.user_id, m.perms, m.created_at, u.username, u.display_name FROM moderators m JOIN users u ON u.id = m.user_id ORDER BY m.created_at'),
     modOf: p('SELECT * FROM moderators WHERE user_id = ?'),
     setMod: p(`INSERT INTO moderators (user_id, perms, added_by, created_at) VALUES (?, ?, ?, ?)
@@ -277,7 +325,7 @@ CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);`);
     subCounts: p('SELECT status, COUNT(*) AS n FROM submissions GROUP BY status'),
     decideSub: p('UPDATE submissions SET status = ?, reason = ?, reviewer_id = ?, reviewed_at = ? WHERE id = ?'),
     editSub: p('UPDATE submissions SET cat = ?, title = ?, year = ?, author = ?, descr = ? WHERE id = ?'),
-    recentComments: p('SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id ORDER BY c.created_at DESC LIMIT ?'),
+    recentComments: p("SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id WHERE c.status = 'ok' ORDER BY c.created_at DESC LIMIT ?"),
     recentStates: p('SELECT u.username, u.display_name, s.data, s.updated_at FROM states s JOIN users u ON u.id = s.user_id ORDER BY s.updated_at DESC LIMIT ?'),
     putState: p(`INSERT INTO states (user_id, data, updated_at) VALUES (?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`),
@@ -315,7 +363,16 @@ CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);`);
     delExpired: async now => { s.delExpired.run(now); },
     getState: async uid => row(s.getState.get(uid)),
     recentStates: async limit => s.recentStates.all(limit),
-    addComment: async (...a) => Number(s.addComment.run(...a).lastInsertRowid),
+    addComment: async (ru, rk, aid, body, now, st, flag) => Number(s.addComment.run(ru, rk, aid, body, now, st || 'ok', flag || '').lastInsertRowid),
+    heldComments: async () => s.heldComments.all().map(row),
+    setCommentStatus: async (id, st) => { s.setCommentStatus.run(st, id); },
+    flagsOf: async ru => s.flagsOf.all(ru).map(row),
+    flag: async (ru, rk) => row(s.flag.get(ru, rk)),
+    putFlag: async (...a) => { s.putFlag.run(...a); },
+    setFlag: async (ru, rk, st, rid) => { s.setFlag.run(st, rid, ru, rk); },
+    delFlag: async (ru, rk) => { s.delFlag.run(ru, rk); },
+    flagsByStatus: async st => s.flagsByStatus.all(st).map(row),
+    hiddenFlags: async () => s.hiddenFlags.all(),
     comments: async (ru, rk) => s.comments.all(ru, rk).map(row),
     commentById: async id => row(s.commentById.get(id)),
     delComment: async id => { s.delComment.run(id); },

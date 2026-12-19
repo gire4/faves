@@ -34,6 +34,7 @@ import { openStore } from './store.js';
 import { makeTmdb } from './tmdb.js';
 import { makeGames, GENEROS } from './games.js';
 import { makeMailer, resetMail, verifyMail } from './mail.js';
+import { screen } from './automod.js';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -455,7 +456,8 @@ const routes = {
     if (!b.data || typeof b.data !== 'object' || Array.isArray(b.data)) throw new HttpError(400, 'Estado inválido.');
     const now = Date.now();
     await db.putState(a.user.id, JSON.stringify(b.data), now);
-    return [200, { updatedAt: now }];
+    const held = await screenReviews(a.user, b.data, now);
+    return [200, { updatedAt: now, held }];
   },
 
   // o @ está livre?
@@ -604,12 +606,12 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOG_VERBS = new Set(['assistiu', 'concluiu']);
 let feedCache = null, feedLikes = {};
 async function getFeed() {
-  if (!feedCache || feedCache.at + FEED_TTL < Date.now()) feedCache = buildFeed(await db.recentStates(FEED_USERS));
+  if (!feedCache || feedCache.at + FEED_TTL < Date.now()) feedCache = buildFeed(await db.recentStates(FEED_USERS), await hiddenSet());
   return feedCache;
 }
 const avTag = av => crypto.createHash('sha1').update(av).digest('base64url').slice(0, 10);
 const PEOPLE_MAX = 40;
-export function buildFeed(rows) {
+export function buildFeed(rows, hidden = new Set()) {
   const ev = [], users = {}, cat = {}, likes = {}, people = [];
   for (const row of rows) {
     let d; try { d = obj(JSON.parse(row.data)); } catch { d = null; }
@@ -627,7 +629,7 @@ export function buildFeed(rows) {
         if (!obj(r) || r.u !== 'me' || !str(r.t).trim()) continue;
         const k = str(r.k).slice(0, 80), m = /^me(\d{12,14})$/.exec(k);
         const ts = m ? Number(m[1]) : DAY_RE.test(str(r.d)) ? Date.parse(r.d + 'T12:00:00Z') : 0;
-        if (!ts) continue;
+        if (!ts || hidden.has(h + ':' + k)) continue;
         if (DAY_RE.test(str(r.d))) revDays.add(id + '|' + r.d);
         mine.push({ t: 'review', id, ts, r: Math.max(0, Math.min(5, r.r | 0)), x: str(r.t).slice(0, 1500), k, d: DAY_RE.test(str(r.d)) ? r.d : '', e: r.e ? 1 : 0 });
       }
@@ -692,15 +694,20 @@ async function findReview(handle, key) {
   }
   return null;
 }
-const pubComment = c => ({ id: c.id, u: c.username, n: c.display_name || c.username, av: avOf(c.data || ''), x: c.body, ts: Number(c.created_at) });
+const pubComment = c => ({ id: c.id, u: c.username, n: c.display_name || c.username, av: avOf(c.data || ''), x: c.body, ts: Number(c.created_at), ...(c.status && c.status !== 'ok' ? { held: 1 } : {}) });
 routes['GET /api/review'] = async (req, a, url) => {
   if (limited('review:' + ip(req), 120, 6e4)) throw new HttpError(429, 'Muitas consultas. Aguarde um pouco.');
   const h = cleanHandle(url.searchParams.get('u')), k = str(url.searchParams.get('k')).slice(0, 40);
   const f = await findReview(h, k);
   if (!f) throw new HttpError(404, 'Essa avaliação não existe mais.');
+  const viewer = await auth(req).catch(() => null), fl = await db.flag(f.u.username_lc, k);
+  const isAuthor = viewer && viewer.user.id === f.u.id, isMod = viewer && (await can(viewer.user, 'comments'));
+  if (fl && fl.status !== 'ok' && !isAuthor && !isMod) throw new HttpError(404, fl.status === 'held' ? 'Essa avaliação está em análise pela moderação.' : 'Essa avaliação não existe mais.');
   await getFeed();
   const lk = feedLikes['@' + f.u.username_lc + ':' + k] || 0;
-  return [200, { review: { ...f.review, k, u: f.u.username, n: f.u.display_name || f.u.username, av: f.av, likes: lk }, cat: f.cat, comments: (await db.comments(f.u.username_lc, k)).map(pubComment) }];
+  const vid = viewer ? viewer.user.id : 0;
+  const comments = (await db.comments(f.u.username_lc, k)).filter(c => c.status === 'ok' || Number(c.author_id) === vid || isMod).map(pubComment);
+  return [200, { review: { ...f.review, k, u: f.u.username, n: f.u.display_name || f.u.username, av: f.av, likes: lk, held: fl && fl.status !== 'ok' ? fl.status : '' }, cat: f.cat, comments }];
 };
 routes['POST /api/comments'] = async (req, a) => {
   if (limited('comment:' + a.user.id, 20, 6e4)) throw new HttpError(429, 'Você comentou muitas vezes seguidas. Aguarde um pouco.');
@@ -710,9 +717,16 @@ routes['POST /api/comments'] = async (req, a) => {
   if (text.length > 1000) throw new HttpError(400, 'O comentário pode ter até 1000 caracteres.');
   const f = await findReview(b.u, str(b.k).slice(0, 40));
   if (!f) throw new HttpError(404, 'Essa avaliação não existe mais.');
-  const now = Date.now(), id = await db.addComment(f.u.username_lc, str(b.k), a.user.id, text, now);
+  const fl = await db.flag(f.u.username_lc, str(b.k));
+  if (fl && fl.status !== 'ok' && f.u.id !== a.user.id) throw new HttpError(404, 'Essa avaliação está em análise pela moderação.');
+  const last = lastComment.get(a.user.id), now = Date.now();
+  if (last && last.t === text.toLowerCase() && now - last.at < 10 * 60e3) throw new HttpError(400, 'Você já enviou esse comentário.');
+  const sc = screen(text);
+  if (sc.action === 'block') throw new HttpError(400, 'Seu comentário não foi publicado: ' + sc.reasons.join(', ') + '.');
+  lastComment.set(a.user.id, { t: text.toLowerCase(), at: now });
+  const held = sc.action === 'review', id = await db.addComment(f.u.username_lc, str(b.k), a.user.id, text, now, held ? 'held' : 'ok', sc.reasons.join(', '));
   const s = await db.getState(a.user.id);
-  return [201, { comment: pubComment({ id, body: text, created_at: now, username: a.user.username, display_name: a.user.display_name, data: s ? s.data : '' }) }];
+  return [201, { held, comment: pubComment({ id, body: text, created_at: now, username: a.user.username, display_name: a.user.display_name, data: s ? s.data : '', status: held ? 'held' : 'ok' }) }];
 };
 routes['DELETE /api/comments'] = async (req, a, url) => {
   const c = await db.commentById(Number(url.searchParams.get('id')) || 0);
@@ -775,6 +789,7 @@ routes['GET /api/mod/overview'] = async (req, a) => {
   const m = await modInfo(a.user);
   if (!m) throw new HttpError(403, 'Você não faz parte da moderação.');
   const counts = Object.fromEntries((await db.subCounts()).map(x => [x.status, Number(x.n)]));
+  if (m.perms.includes('comments')) counts.held = (await db.heldComments()).length + (await db.flagsByStatus('held')).length;
   return [200, { mod: m, counts, ownerConfigured: owners().size > 0 }];
 };
 routes['GET /api/mod/submissions'] = async (req, a, url) => {
@@ -850,6 +865,56 @@ routes['DELETE /api/mod/team'] = async (req, a, url) => {
   const u = await db.userByHandle(cleanHandle(url.searchParams.get('u')));
   if (u) await db.delMod(u.id);
   return [204, undefined];
+};
+
+// ---------- triagem automática (automod.js) ----------
+const lastComment = new Map();
+const revHash = t => crypto.createHash('sha1').update(t).digest('base64url').slice(0, 16);
+async function hiddenSet() { return new Set((await db.hiddenFlags()).map(x => x.review_user + ':' + x.review_key)); }
+// confere as resenhas da pessoa a cada vez que a estante é salva: só o texto novo ou alterado passa pela triagem
+async function screenReviews(u, data, now) {
+  const d = obj(data) || {}, ulc = u.username_lc, flags = new Map((await db.flagsOf(ulc)).map(f => [f.review_key, f])), seen = new Set();
+  let changed = false;
+  for (const [id, list] of Object.entries(obj(d.rev) || {})) {
+    if (!Array.isArray(list)) continue;
+    for (const r of list) {
+      if (!obj(r) || r.u !== 'me') continue;
+      const k = str(r.k).slice(0, 40), t = str(r.t).trim();
+      if (!/^me-?\d{1,14}$/.test(k) || !t) continue;
+      seen.add(k);
+      const h = revHash(t), f = flags.get(k);
+      if (f && f.hash === h) continue;
+      const sc = screen(t);
+      if (sc.action === 'ok') { if (f) { await db.delFlag(ulc, k); changed = true; } continue; }
+      await db.putFlag(ulc, k, h, 'held', sc.reasons.join(', '), t.slice(0, 600), str(id).slice(0, 80), now);
+      flags.set(k, { status: 'held', hash: h }); changed = true;
+    }
+  }
+  for (const k of flags.keys()) if (!seen.has(k)) { await db.delFlag(ulc, k); changed = true; }
+  if (changed) feedCache = null;
+  return [...flags.entries()].filter(([k, f]) => seen.has(k) && f.status !== 'ok').map(([k, f]) => ({ k, s: f.status }));
+}
+routes['GET /api/mod/queue'] = async (req, a) => {
+  await need(a, 'comments');
+  const comments = (await db.heldComments()).map(c => ({ id: c.id, t: c.body, at: Number(c.created_at), u: c.username, n: c.display_name || c.username, ru: c.review_user, rk: c.review_key, why: c.flag }));
+  const reviews = (await db.flagsByStatus('held')).map(f => ({ ru: f.review_user, rk: f.review_key, t: f.excerpt, why: f.reason, at: Number(f.created_at), item: f.item }));
+  return [200, { comments, reviews }];
+};
+routes['POST /api/mod/queue'] = async (req, a) => {
+  await need(a, 'comments');
+  const b = await readJson(req), act = str(b.action);
+  if (!['approve', 'remove'].includes(act)) throw new HttpError(400, 'Ação inválida.');
+  if (b.type === 'comment') {
+    const c = await db.commentById(Number(b.id) || 0);
+    if (!c) throw new HttpError(404, 'Esse comentário não existe mais.');
+    if (act === 'approve') await db.setCommentStatus(c.id, 'ok'); else await db.delComment(c.id);
+  } else if (b.type === 'review') {
+    const f = await db.flag(cleanHandle(b.ru), str(b.rk));
+    if (!f) throw new HttpError(404, 'Essa resenha não está mais na fila.');
+    await db.setFlag(f.review_user, f.review_key, act === 'approve' ? 'ok' : 'removed', a.user.id);
+  } else throw new HttpError(400, 'Tipo inválido.');
+  feedCache = null;
+  return [200, { ok: true }];
 };
 export function _clearFeedCache() { feedCache = null; }
 // foto de perfil como imagem (a lista de atividade não carrega as fotos em base64)
