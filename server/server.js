@@ -14,6 +14,10 @@
 //   RAWG_KEY         chave da RAWG (rawg.io/apidocs): usada nos jogos quando a IGDB não está configurada.
 //   GOOGLE_CLIENT_ID ID de cliente OAuth do Google (Google Cloud > Credenciais). Sem ele, o
 //                    botão "Continuar com o Google" não aparece no site.
+//   BREVO_API_KEY    chave da Brevo para enviar os e-mails de recuperação de senha e verificação
+//                    (ou RESEND_API_KEY, da Resend). Junto vai MAIL_FROM, ex.: "Faves <voce@gmail.com>".
+//   SITE_URL         endereço do site usado nos links dos e-mails quando o pedido não informa um
+//                    (ex.: https://gire4.github.io/faves/)
 //   PIX_KEY          chave Pix que recebe os cafés (CPF, CNPJ, e-mail, celular +55... ou aleatória)
 //   PIX_NAME         nome de quem recebe, como no banco (até 25 letras)
 //   PIX_CITY         cidade de quem recebe (até 15 letras). Sem as três, a página de apoio avisa
@@ -27,6 +31,7 @@ import { promisify } from 'node:util';
 import { openStore } from './store.js';
 import { makeTmdb } from './tmdb.js';
 import { makeGames, GENEROS } from './games.js';
+import { makeMailer, resetMail, verifyMail } from './mail.js';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -107,7 +112,7 @@ async function auth(req) {
   if (user && Date.now() - Number(s.last_at || 0) > 5 * 60e3) db.touchSession(s.token_hash, Date.now()).catch(() => {});
   return user ? { user, tokenHash: s.token_hash } : null;
 }
-setInterval(() => db && db.delExpired(Date.now()).catch(e => console.error(hideUrls(e.message))), 36e5).unref();
+setInterval(() => db && Promise.all([db.delExpired(Date.now()), db.delExpiredTokens(Date.now())]).catch(e => console.error(hideUrls(e.message))), 36e5).unref();
 
 // ---------- limite de tentativas ----------
 const hits = new Map();
@@ -125,7 +130,7 @@ setInterval(() => { const now = Date.now(); for (const [k, h] of hits) if (h.res
 const USER_RE = /^[a-z0-9._]{3,20}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const hasPassword = u => String(u.pass).startsWith('scrypt$');
-const publicUser = u => ({ username: u.username, displayName: u.display_name || u.username, email: u.email, bio: u.bio, hasPassword: hasPassword(u), google: !!u.google_sub });
+const publicUser = u => ({ username: u.username, displayName: u.display_name || u.username, email: u.email, bio: u.bio, hasPassword: hasPassword(u), google: !!u.google_sub, emailVerified: Number(u.email_verified) === 1 });
 // nome de exibição: 1 a 40 caracteres, sem símbolos que poderiam virar código na página
 const BAD_NAME = /[<>"'`&\\\u0000-\u001f\u007f]/;
 function checkName(v) {
@@ -190,6 +195,34 @@ export function pixConfig(env) {
   return { k, n: name, c: city };
 }
 const PIX = pixConfig(process.env);
+// ---------- e-mails: recuperação de senha e verificação ----------
+let MAIL = makeMailer({ brevoKey: process.env.BREVO_API_KEY, resendKey: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM, brevoBase: process.env.BREVO_BASE || undefined, resendBase: process.env.RESEND_BASE || undefined });
+export function _testMail(m) { MAIL = m; }
+const RESET_MS = 36e5, VERIFY_MS = 864e5;
+// endereço do site para os links: o que o site informou (se for de um domínio permitido) ou SITE_URL
+function siteBase(req, v) {
+  const tryUrl = x => { try { const u = new URL(String(x || '')); return /^https?:$/.test(u.protocol) ? u : null; } catch { return null; } };
+  const u = tryUrl(v), own = req.headers.host ? [`https://${req.headers.host}`, `http://${req.headers.host}`] : [];
+  if (u && (ALLOWED.includes(u.origin) || own.includes(u.origin))) return u.origin + u.pathname;
+  const env = tryUrl(process.env.SITE_URL);
+  if (env) return env.origin + env.pathname;
+  throw new HttpError(400, 'Endereço do site inválido.');
+}
+async function mailToken(user, kind) {
+  const t = crypto.randomBytes(32).toString('hex'), now = Date.now();
+  await db.delTokens(user.id, kind);
+  await db.addToken(sha(t), user.id, kind, user.email, now, now + (kind === 'reset' ? RESET_MS : VERIFY_MS));
+  return t;
+}
+async function useToken(t, kind) {
+  const bad = new HttpError(400, kind === 'reset' ? 'Esse link de redefinição é inválido ou já expirou. Peça um novo.' : 'Esse link de verificação é inválido ou já expirou. Peça um novo em Minha conta.');
+  if (!/^[0-9a-f]{64}$/.test(str(t))) throw bad;
+  const row = await db.token(sha(t));
+  if (!row || row.kind !== kind || Number(row.expires_at) < Date.now()) throw bad;
+  const user = await db.userById(row.user_id);
+  if (!user || user.email !== row.email) throw bad; // o e-mail mudou depois do pedido
+  return user;
+}
 const GOOGLE_ISS = ['accounts.google.com', 'https://accounts.google.com'];
 let gKeys = null, gKeysExp = 0;
 export function _testGoogle(keys, ids) { gKeys = keys; gKeysExp = Infinity; GOOGLE_IDS.splice(0, GOOGLE_IDS.length, ...ids); }
@@ -316,7 +349,7 @@ const routes = {
   },
 
   // o site pergunta o que está ligado (hoje: só o ID de cliente do Google, que é público)
-  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on, games: GAMES.src }],
+  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on, games: GAMES.src, mail: MAIL.on }],
   'GET /api/tmdb/search': async (req, a, url) => {
     const q = str(url.searchParams.get('q')).trim().slice(0, 100);
     if (q.length < 2) throw new HttpError(400, 'Digite pelo menos 2 letras.');
@@ -358,12 +391,16 @@ const routes = {
       return [200, { token: await newSession(user.id, req), user: publicUser(user), state: s ? { data: JSON.parse(s.data), updatedAt: s.updated_at } : null }];
     };
     let user = await db.userByGoogle(g.sub);
-    if (user) return loginWith(user);
+    if (user) {
+      if (!Number(user.email_verified) && user.email === g.email) { await db.setVerified(user.id, 1); user = await db.userById(user.id); }
+      return loginWith(user);
+    }
     // já existe conta com esse e-mail: liga o Google a ela (o Google confirmou que o e-mail é da pessoa)
     user = g.email ? await db.userByEmail(g.email) : null;
     if (user) {
       if (user.google_sub) throw new HttpError(409, 'Esse e-mail já está ligado a outra conta do Google.');
       await db.setGoogle(user.id, g.sub);
+      await db.setVerified(user.id, 1);
       return loginWith(await db.userById(user.id));
     }
     // conta nova: primeiro a pessoa escolhe o @
@@ -378,6 +415,7 @@ const routes = {
       if (await db.handleTaken(username)) throw new HttpError(409, 'Esse @ já está em uso. Escolha outro.');
       id = await db.addUser(username, username, g.email, 'google$', Date.now(), displayName, searchKey(username, displayName));
       await db.setGoogle(id, g.sub);
+      await db.setVerified(id, 1);
     } catch (e) {
       if (e instanceof HttpError) throw e;
       if (/UNIQUE|duplicate key/i.test(e.message)) throw new HttpError(409, 'Esse @ ou e-mail já está em uso.');
@@ -486,11 +524,62 @@ const routes = {
     await db.delOtherSessions(a.user.id, a.tokenHash);
     return [200, { user: publicUser(await db.userById(a.user.id)) }];
   },
+  // ---------- esqueci a senha ----------
+  // Sempre responde igual, exista a conta ou não, para ninguém descobrir quem tem conta.
+  'POST /api/password/forgot': async (req) => {
+    if (!MAIL.on) throw new HttpError(503, 'A recuperação de senha por e-mail ainda não foi configurada.');
+    const b = await readJson(req);
+    const login = cleanHandle(b.login);
+    if (!login) throw new HttpError(400, 'Digite seu @ ou e-mail.');
+    if (limited('forgot-ip:' + ip(req), 10, 36e5) || limited('forgot:' + login, 3, 9e5)) throw new HttpError(429, 'Muitos pedidos seguidos. Aguarde alguns minutos.');
+    const base = siteBase(req, b.site);
+    const user = await db.userByLogin(login);
+    if (user) {
+      const t = await mailToken(user, 'reset');
+      const m = resetMail(user.username, `${base}#redefinir-${t}`);
+      try { await MAIL.send({ to: user.email, ...m }); }
+      catch (e) { console.error('E-mail de recuperação:', e.message); throw new HttpError(502, 'Não foi possível enviar o e-mail agora. Tente de novo em alguns minutos.'); }
+    }
+    return [200, { ok: true }];
+  },
+  'POST /api/password/reset': async (req) => {
+    if (limited('reset-ip:' + ip(req), 20, 36e5)) throw new HttpError(429, 'Muitas tentativas. Aguarde alguns minutos.');
+    const b = await readJson(req);
+    const next = str(b.password);
+    if (next.length < 8) throw new HttpError(400, 'A nova senha precisa ter pelo menos 8 caracteres.');
+    if (next.length > 200) throw new HttpError(400, 'Senha longa demais.');
+    const user = await useToken(b.token, 'reset');
+    await db.setPass(await hashPassword(next), user.id);
+    await db.delTokens(user.id, 'reset');
+    await db.delOtherSessions(user.id, ''); // sai de todos os aparelhos
+    await db.setVerified(user.id, 1);       // quem abriu o link provou que o e-mail é seu
+    return [200, { ok: true, username: user.username }];
+  },
+  // ---------- verificação do e-mail ----------
+  'POST /api/email/verify/send': async (req, a) => {
+    if (!MAIL.on) throw new HttpError(503, 'A verificação por e-mail ainda não foi configurada.');
+    if (Number(a.user.email_verified) === 1) throw new HttpError(400, 'Seu e-mail já está verificado.');
+    if (limited('verify:' + a.user.id, 3, 9e5)) throw new HttpError(429, 'Você já pediu alguns e-mails. Confira a caixa de entrada e o spam, ou aguarde alguns minutos.');
+    const b = await readJson(req);
+    const base = siteBase(req, b.site);
+    const t = await mailToken(a.user, 'verify');
+    try { await MAIL.send({ to: a.user.email, ...verifyMail(a.user.username, `${base}#verificar-${t}`) }); }
+    catch (e) { console.error('E-mail de verificação:', e.message); throw new HttpError(502, 'Não foi possível enviar o e-mail agora. Tente de novo em alguns minutos.'); }
+    return [200, { ok: true, email: a.user.email }];
+  },
+  'POST /api/email/verify': async (req) => {
+    if (limited('verify-ip:' + ip(req), 30, 36e5)) throw new HttpError(429, 'Muitas tentativas. Aguarde alguns minutos.');
+    const b = await readJson(req);
+    const user = await useToken(b.token, 'verify');
+    await db.setVerified(user.id, 1);
+    await db.delTokens(user.id, 'verify');
+    return [200, { ok: true, username: user.username, email: user.email }];
+  },
   'GET /api/export': async (req, a) => {
     if (limited('export:' + a.user.id, 10, 36e5)) throw new HttpError(429, 'Muitos downloads seguidos. Tente mais tarde.');
     const s = await db.getState(a.user.id);
     const u = a.user;
-    return [200, { exportadoEm: new Date().toISOString(), conta: { usuario: u.username, nome: u.display_name || u.username, email: u.email, bio: u.bio, criadaEm: new Date(Number(u.created_at)).toISOString(), google: !!u.google_sub }, estante: s ? JSON.parse(s.data) : null }];
+    return [200, { exportadoEm: new Date().toISOString(), conta: { usuario: u.username, nome: u.display_name || u.username, email: u.email, bio: u.bio, criadaEm: new Date(Number(u.created_at)).toISOString(), google: !!u.google_sub, emailVerificado: Number(u.email_verified) === 1 }, estante: s ? JSON.parse(s.data) : null }];
   },
   'POST /api/account/delete': async (req, a) => {
     if (limited('del:' + a.user.id, 6, 9e5)) throw new HttpError(429, 'Muitas tentativas. Aguarde alguns minutos.');
@@ -643,7 +732,7 @@ async function serveAvatar(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]), 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
-const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item']);
+const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item']);
 
 // ---------- arquivos do site ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp' };
