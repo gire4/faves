@@ -26,14 +26,6 @@ services:
         sync: false
       - key: SPOTIFY_CLIENT_SECRET
         sync: false
-      # Pix que recebe os cafés da página "Me pague um café" (preencha no painel do Render).
-      # PIX_KEY: sua chave Pix. PIX_NAME: seu nome como no banco. PIX_CITY: sua cidade.
-      - key: PIX_KEY
-        sync: false
-      - key: PIX_NAME
-        sync: false
-      - key: PIX_CITY
-        sync: false
       # TMDB_TOKEN: a mesma chave do TMDB usada na GitHub Action (busca ao vivo de filmes e séries).
       - key: TMDB_TOKEN
         sync: false

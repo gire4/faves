@@ -60,6 +60,9 @@ Outras variáveis: `PORT` (porta, padrão 3000), `DB_PATH` (arquivo SQLite quand
 
 Contas criadas na versão antiga (que ficavam só no navegador) não passam para o servidor: é preciso criar a conta de novo.
 
+## Me pague um café
+A página de apoio (`#cafe`) manda a pessoa para a LivePix, para não mostrar a chave Pix nem os dados de quem recebe. No `index.html`, coloque o link em `<meta name="faves-livepix" content="https://livepix.gg/usuario">`. Só endereços `https://livepix.gg/...` são aceitos. Sem o link, a página avisa que o apoio abre em breve.
+
 ## Próximos passos
 - Migrar para React, TypeScript e Tailwind
 - Integrar RAWG, Google Books e AniList (TMDB já integrado nos filmes)

@@ -22,10 +22,6 @@
 //                    permissões de moderação e é o único que adiciona e remove moderadores.
 //   SITE_URL         endereço do site usado nos links dos e-mails quando o pedido não informa um
 //                    (ex.: https://gire4.github.io/faves/)
-//   PIX_KEY          chave Pix que recebe os cafés (CPF, CNPJ, e-mail, celular +55... ou aleatória)
-//   PIX_NAME         nome de quem recebe, como no banco (até 25 letras)
-//   PIX_CITY         cidade de quem recebe (até 15 letras). Sem as três, a página de apoio avisa
-//                    que o Pix ainda não foi configurado.
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -201,21 +197,6 @@ async function gamesCall(req, fn) {
 }
 const pageNum = v => Math.min(Math.max(parseInt(v, 10) || 1, 1), 500);
 const GOOGLE_IDS = (process.env.GOOGLE_CLIENT_ID || '').split(',').map(s => s.trim()).filter(Boolean);
-// ---------- Pix do "Me pague um café" ----------
-const ascii = (v, n) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 .,-]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
-export function pixConfig(env) {
-  let k = String(env.PIX_KEY || '').trim();
-  const name = ascii(env.PIX_NAME, 25), city = ascii(env.PIX_CITY, 15);
-  if (!k || !name || !city) return null;
-  if (/^[\d.\-/]+$/.test(k) && [11, 14].includes(k.replace(/\D/g, '').length)) k = k.replace(/\D/g, '');        // CPF ou CNPJ
-  else if (/^\+?[\d\s()-]+$/.test(k)) { const d = k.replace(/\D/g, ''); k = '+' + (d.startsWith('55') ? d : '55' + d); } // celular
-  else k = k.toLowerCase();
-  const ok = /^\d{11}$|^\d{14}$/.test(k) || /^\+55\d{10,11}$/.test(k) || (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(k) && k.length <= 77)
-    || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(k);
-  if (!ok) { console.error('PIX_KEY em formato não reconhecido: a página de apoio fica sem Pix.'); return null; }
-  return { k, n: name, c: city };
-}
-const PIX = pixConfig(process.env);
 // ---------- e-mails: recuperação de senha e verificação ----------
 let MAIL = makeMailer({ brevoKey: process.env.BREVO_API_KEY, resendKey: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM, brevoBase: process.env.BREVO_BASE || undefined, resendBase: process.env.RESEND_BASE || undefined });
 export function _testMail(m) { MAIL = m; }
@@ -370,7 +351,7 @@ const routes = {
   },
 
   // o site pergunta o que está ligado (hoje: só o ID de cliente do Google, que é público)
-  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, pix: PIX, tmdb: TMDB.on, games: GAMES.src, books: BOOKS.on, music: MUSIC.src, mail: MAIL.on }],
+  'GET /api/config': async () => [200, { google: GOOGLE_IDS[0] || null, tmdb: TMDB.on, games: GAMES.src, books: BOOKS.on, music: MUSIC.src, mail: MAIL.on }],
   'GET /api/tmdb/search': async (req, a, url) => {
     const q = str(url.searchParams.get('q')).trim().slice(0, 100);
     if (q.length < 2) throw new HttpError(400, 'Digite pelo menos 2 letras.');
