@@ -44,6 +44,9 @@ services:
         sync: false
       - key: RAWG_KEY
         sync: false
+      # Traduz as sinopses que só existem em inglês (chave grátis em aistudio.google.com).
+      - key: GEMINI_API_KEY
+        sync: false
       - key: BREVO_API_KEY
         sync: false
       - key: MAIL_FROM

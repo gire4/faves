@@ -115,7 +115,13 @@ CREATE TABLE IF NOT EXISTS suggestions (
   created_at BIGINT NOT NULL,
   read INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);`);
+CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);
+CREATE TABLE IF NOT EXISTS synopses (
+  h TEXT PRIMARY KEY,
+  body TEXT NOT NULL,
+  src TEXT NOT NULL DEFAULT '',
+  created_at BIGINT NOT NULL
+);`);
   const one = async (sql, args) => row((await pool.query(sql, args)).rows[0]);
   const run = (sql, args) => pool.query(sql, args);
   return {
@@ -191,6 +197,8 @@ CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);`);
     sugsOf: async (uid, since) => Number((await one('SELECT COUNT(*) AS n FROM suggestions WHERE user_id = $1 AND created_at >= $2', [uid, since])).n),
     readSug: id => run('UPDATE suggestions SET read = 1 WHERE id = $1', [id]),
     delSug: id => run('DELETE FROM suggestions WHERE id = $1', [id]),
+    synopsis: h => one('SELECT body, src FROM synopses WHERE h = $1', [h]),
+    putSynopsis: (h, body, src, now) => run('INSERT INTO synopses (h, body, src, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (h) DO UPDATE SET body = excluded.body, src = excluded.src, created_at = excluded.created_at', [h, body, src, now]),
     delOldSugs: before => run('DELETE FROM suggestions WHERE created_at < $1', [before]),
     recentComments: async limit => (await pool.query("SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id WHERE c.status = 'ok' ORDER BY c.created_at DESC LIMIT $1", [limit])).rows.map(row),
     recentStates: async limit => (await pool.query('SELECT u.username, u.display_name, s.data, s.updated_at FROM states s JOIN users u ON u.id = s.user_id ORDER BY s.updated_at DESC LIMIT $1', [limit])).rows,
@@ -310,7 +318,13 @@ CREATE TABLE IF NOT EXISTS suggestions (
   created_at INTEGER NOT NULL,
   read INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);`);
+CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);
+CREATE TABLE IF NOT EXISTS synopses (
+  h TEXT PRIMARY KEY,
+  body TEXT NOT NULL,
+  src TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);`);
   if (!db.prepare('PRAGMA table_info(sessions)').all().some(c => c.name === 'device'))
     db.exec("ALTER TABLE sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''; ALTER TABLE sessions ADD COLUMN last_at INTEGER NOT NULL DEFAULT 0");
   const p = sql => db.prepare(sql);
@@ -387,6 +401,8 @@ CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);`);
     sugsOf: p('SELECT COUNT(*) AS n FROM suggestions WHERE user_id = ? AND created_at >= ?'),
     readSug: p('UPDATE suggestions SET read = 1 WHERE id = ?'),
     delSug: p('DELETE FROM suggestions WHERE id = ?'),
+    synopsis: p('SELECT body, src FROM synopses WHERE h = ?'),
+    putSynopsis: p('INSERT INTO synopses (h, body, src, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(h) DO UPDATE SET body = excluded.body, src = excluded.src, created_at = excluded.created_at'),
     delOldSugs: p('DELETE FROM suggestions WHERE created_at < ?'),
     recentComments: p("SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id WHERE c.status = 'ok' ORDER BY c.created_at DESC LIMIT ?"),
     recentStates: p('SELECT u.username, u.display_name, s.data, s.updated_at FROM states s JOIN users u ON u.id = s.user_id ORDER BY s.updated_at DESC LIMIT ?'),
@@ -463,6 +479,8 @@ CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);`);
     sugsOf: async (uid, since) => Number(s.sugsOf.get(uid, since).n),
     readSug: async id => { s.readSug.run(id); },
     delSug: async id => { s.delSug.run(id); },
+    synopsis: async h => row(s.synopsis.get(h)),
+    putSynopsis: async (h, body, src, now) => { s.putSynopsis.run(h, body, src, now); },
     delOldSugs: async before => { s.delOldSugs.run(before); },
     recentComments: async limit => s.recentComments.all(limit).map(row),
     putState: async (...a) => { s.putState.run(...a); },

@@ -2,6 +2,10 @@
 // A chave vem de TMDB_TOKEN: aceita o "Token de leitura da API" (v4) ou a "Chave da API" (v3).
 // Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB.
 
+// compara títulos sem espaços, pontuação nem largura das letras ("東京喰種 トーキョーグール" = "東京喰種トーキョーグール")
+const nt = s => String(s || '').normalize('NFKC').toLowerCase().replace(/^(映画|劇場版)/, '').replace(/\(\d{4}\)/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
+
 const RENOME = { Thriller: 'Suspense', 'Cinema TV': 'Filme para TV', 'Action & Adventure': 'Ação e aventura', 'Sci-Fi & Fantasy': 'Ficção científica e fantasia', 'War & Politics': 'Guerra e política' };
 export const TYPES = { movie: 'movie', tv: 'tv' };
 
@@ -85,6 +89,26 @@ export function makeTmdb({ token = '', base = 'https://api.themoviedb.org/3', fe
       }
       const j = await api(`/discover/${type}`, params);
       return page(j, await rows(type, j.results));
+    },
+    // animes: acha no TMDB a obra da AniList pelo título original e pelo ano, e devolve nome e sinopse em português
+    async anime({ n = '', e = '', y = 0, m = false }) {
+      const type = m ? 'movie' : 'tv', alvo = new Set([nt(n), nt(e)].filter(Boolean));
+      if (!alvo.size) return null;
+      const j = await api(`/search/${type}`, { query: n || e, page: 1 });
+      const hit = (j.results || []).find(r => {
+        if (r.adult || !(r.genre_ids || []).includes(16)) return false;
+        const ano = +String((m ? r.release_date : r.first_air_date) || '').slice(0, 4);
+        return (!y || !ano || Math.abs(ano - y) <= 1) && [r.original_name, r.original_title, r.name, r.title].some(t => t && alvo.has(nt(t)));
+      });
+      if (!hit) return null;
+      const t = (m ? hit.title : hit.name) || '';
+      return { t: CJK.test(t) ? '' : t, d: String(hit.overview || '').trim() };
+    },
+    // busca de animes pelo nome em português: devolve os títulos originais, para procurar na AniList
+    async animeNames(q) {
+      const l = (await Promise.all(['tv', 'movie'].map(t => api(`/search/${t}`, { query: q, page: 1 }))))
+        .map(j => (j.results || []).filter(r => !r.adult && (r.genre_ids || []).includes(16) && ['ja', 'ko', 'zh'].includes(r.original_language)));
+      return [...l[0].slice(0, 3), ...l[1].slice(0, 3)].sort((a, b) => (b.vote_count || 0) - (a.vote_count || 0)).slice(0, 4).map(r => String(r.original_name || r.original_title).replace(/^(映画|劇場版)\s*/, ''));
     },
     async item(type, id) {
       const j = await api(`/${type}/${id}`, { append_to_response: 'credits' });

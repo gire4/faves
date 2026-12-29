@@ -493,7 +493,7 @@ function srcLink(h){h=h||'';const L=(u,n)=>` <a href="${u}" target="_blank" rel=
  if(/^(igdb|rawg|sp|it):/.test(h))return'';return null}
 function item(id){const x=I[id];if(!x)return'<div class="em">Conteúdo não encontrado.</div>';const l=st.lib[id],fav=Object.keys(U).filter(u=>u!=='me'&&U[u].lib[id]&&U[u].lib[id].f),n=Math.round(x.v*1000-1100+x.y%90),
 rv=[...(st.rev[id]||[])];
-return`<div class="det"><div>${cv(id)}</div><div><h1 style="font-size:clamp(30px,5vw,52px)">${E(x.t)}</h1><p class="mu" style="margin:8px 0">${C[x.c]}, ${x.y}${x.ts?`, ${E(x.ts)}`:''}${x.du?`, ${x.du} min`:''}, ${E(x.b)}</p><div class="chips">${x.g.map(g=>`<span class="btn" style="padding:3px 12px;cursor:default">${g}</span>`).join('')}</div><p style="margin:16px 0;max-width:60ch">${E(x.d)}</p>
+return`<div class="det"><div>${cv(id)}</div><div><h1 style="font-size:clamp(30px,5vw,52px)">${E(x.t)}</h1><p class="mu" style="margin:8px 0">${C[x.c]}, ${x.y}${x.ts?`, ${E(x.ts)}`:''}${x.du?`, ${x.du} min`:''}, ${E(x.b)}</p><div class="chips">${x.g.map(g=>`<span class="btn" style="padding:3px 12px;cursor:default">${g}</span>`).join('')}</div>${x.o&&x.c!=='musica'&&/^(ala|olh?):/.test(x.h||'')&&fold(x.o)!==fold(x.t)?`<p class="mu" style="margin:10px 0 0;font-size:14px">Título original: ${E(x.o)}</p>`:''}<p style="margin:16px 0;max-width:60ch">${E(x.d)}</p>${typeof ptNota==='function'?ptNota(x):''}
 ${x.ext?`${x.r&&x.r>new Date().toISOString().slice(0,10)?`<p><b style="color:var(--ac)">Estreia em ${x.r.slice(8,10)}/${x.r.slice(5,7)}/${x.r.slice(0,4)}</b></p>`:''}<p class="mu">${srcLink(x.h)!==null?srcLink(x.h):x.h?` <a href="https://${x.pt?'pt':'en'}.wikipedia.org/wiki/${encodeURIComponent((x.pt||x.h).replace(/ /g,'_'))}" target="_blank" rel="noopener" style="color:var(--ac)">Ver na Wikipédia</a>`:''}</p>`:`<p><span class="stars">${stars(x.v)}</span> <b>${x.v.toFixed(1)}</b> <span class="mu">comunidade, ${n} avaliações</span></p>`}
 <div class="chips" style="margin:18px 0"><select onchange="setS('${id}',this.value)" aria-label="Status"><option value="">${l?'Alterar status':'Adicionar à biblioteca'}</option>${(x.c==='musica'?['want','done']:Object.keys(S)).map(k=>`<option value="${k}" ${l&&l.s===k?'selected':''}>${SL(x.c,k)}</option>`).join('')}</select><button class="btn ${l&&l.f?'on':''}" onclick="fav('${id}')">${l&&l.f?'♥ Favorito':'♡ Favoritar'}</button><button class="btn" onclick="pick('${id}')">+ Coleção</button>${typeof qa==='function'&&MS(id)?`<span style="min-width:150px">${qa(id)}</span>`:''}${l?`<button class="btn" onclick="rm('${id}')">Remover</button>`:''}</div>
 ${l?`<div class="pn" style="display:grid;gap:10px">${l.s==='done'&&(/^\d{4}-\d{2}-\d{2}$/.test(l.d||'')||l.nd)?`<div class="rlg"><span>Seu registro: ${vb(id)} ${l.nd?'<b>(data não lembrada)</b>':`em <b>${dBR(l.d)}</b>`}${l.r?` · <span class="stars">${stars(l.r)}</span>`:''}${l.f?' · ♥':''}</span><button class="btn" onclick="logOpen('${id}',{ed:1})">✎ Editar registro</button></div>`:''}<div>Sua nota ${starIn(l.r,id)}<small class="mu sil" data-sl="">${siTx(nt(l.r))}</small>${l.r?` <button class="btn rclr" onclick="rate('${id}',0)">Tirar nota</button>`:''}</div>${/^(filme|serie)$/.test(x.c)&&l.s==='done'&&typeof wdBox==='function'?wdBox(id):''}${x.c==='filme'?'':/^(serie|anime)$/.test(x.c)&&typeof epBox==='function'?epBox(id):(typeof pgBox==='function'?pgBox(id,x.c):'')}</div>`:'<p class="mu">Adicione à biblioteca para avaliar e acompanhar o progresso.</p>'}
@@ -856,7 +856,7 @@ const mid=h=>'m'+hs(h).toString(36),hcat=h=>/^tmdbtv:/.test(h||'')?'serie':/^ala
 /* etiqueta quando a obra vem sem gênero */
 const GDEF={filme:'Filme',serie:'Série',anime:'Anime',manga:'Mangá',livro:'Livro',jogo:'Jogo',hq:'Quadrinho',musica:'Música'},gDef=(c,k)=>c==='musica'&&k==='album'?'Álbum':GDEF[c]||'Filme';
 function mkMovie(o){const id=mid(o.h||o.t+o.y);if(I[id]){if(!I[id].p&&o.p)I[id].p=o.p;return id}const k=hs(o.h||o.t)%360,p=(o.p&&o.p[0]==='/'?TIMG+o.p:o.p&&!/^https?:/.test(o.p)?WUP+o.p:o.p||'').replace(/'/g,'%27');
-I[id]={id,t:o.t,c:hcat(o.h),y:o.y||'—',b:o.c&&o.c.length?o.c.join(', '):'Elenco não informado',g:o.g&&o.g.length?o.g:[gDef(hcat(o.h),o.kind)],a:`hsl(${k} 55% 40%)`,z:`hsl(${(k+40)%360} 50% 13%)`,v:0,d:o.d||'',p,h:o.h||'',ext:1};if(o.ptT){I[id].pt=o.ptT;I[id].ptd=1}if(o.kind&&/^(sp|it):/.test(o.h||'')){I[id].mk=o.kind;if(o.al)I[id].al=o.al}if(/^(tmdb(tv)?|al[am]|igdb|rawg|olh?|sp|it):/.test(o.h||'')){Object.assign(I[id],{va:o.va||0,vc:o.vc||0,r:o.r||'',o:o.o||'',ptd:1});if(I[id].c!=='filme'&&!(o.c&&o.c.length))I[id].b=I[id].c==='musica'?'Artista não informado':I[id].c==='jogo'?'Desenvolvedora não informada':I[id].c==='anime'?'Estúdio não informado':/^(manga|livro|hq)$/.test(I[id].c)?'Autoria não informada':'Elenco não informado';if(o.ts)I[id].ts=o.ts}return id}
+I[id]={id,t:o.t,c:hcat(o.h),y:o.y||'—',b:o.c&&o.c.length?o.c.join(', '):'Elenco não informado',g:o.g&&o.g.length?o.g:[gDef(hcat(o.h),o.kind)],a:`hsl(${k} 55% 40%)`,z:`hsl(${(k+40)%360} 50% 13%)`,v:0,d:o.d||'',p,h:o.h||'',ext:1};if(o.ptT){I[id].pt=o.ptT;I[id].ptd=1}if(o.kind&&/^(sp|it):/.test(o.h||'')){I[id].mk=o.kind;if(o.al)I[id].al=o.al}if(/^(tmdb(tv)?|al[am]|igdb|rawg|olh?|sp|it):/.test(o.h||'')){Object.assign(I[id],{va:o.va||0,vc:o.vc||0,r:o.r||'',o:o.o||'',ptd:1});if(o.pl)I[id].pl=1;if(I[id].c!=='filme'&&!(o.c&&o.c.length))I[id].b=I[id].c==='musica'?'Artista não informado':I[id].c==='jogo'?'Desenvolvedora não informada':I[id].c==='anime'?'Estúdio não informado':/^(manga|livro|hq)$/.test(I[id].c)?'Autoria não informada':'Elenco não informado';if(o.ts)I[id].ts=o.ts}return id}
 /* guarda o filme no perfil quando ele entra na biblioteca, numa coleção ou recebe nota */
 function keep(id){const x=I[id];if(x&&x.ext&&!st.cat.some(c=>c.id===id))st.cat.push(x)}
 const _setS=setS,_fav=fav,_addTo=addTo;
@@ -1487,14 +1487,15 @@ const alTxt=v=>String(v||'').replace(/<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,'')
 function alObj(m){const an=m.type==='ANIME',sd=m.startDate||{},y=sd.year||'',dt=y?`${y}-${String(sd.month||1).padStart(2,'0')}-${String(sd.day||1).padStart(2,'0')}`:'';
  const who=an?((m.studios||{}).nodes||[]).map(n=>n.name):((m.staff||{}).nodes||[]).map(n=>n.name&&n.name.full).filter(Boolean);
  const n=an?m.episodes:m.chapters,ts=n?`${n} ${an?(n>1?'episódios':'episódio'):(n>1?'capítulos':'capítulo')}`:'';
- return{t:(m.title&&(m.title.english||m.title.romaji||m.title.native))||'Sem título',y,g:(m.genres||[]).map(g=>ALG[g]).filter(Boolean).slice(0,3),p:(m.coverImage||{}).large||'',d:m.description?alTxt(m.description):'',c:who.slice(0,an?2:1),h:(an?'ala:':'alm:')+m.id,va:m.averageScore?Math.round(m.averageScore)/10:0,vc:m.popularity||0,r:dt,o:(m.title&&(m.title.romaji||m.title.native))||'',ts}}
+ return{t:(m.title&&(m.title.english||m.title.romaji||m.title.native))||'Sem título',y,g:(m.genres||[]).map(g=>ALG[g]).filter(Boolean).slice(0,3),p:(m.coverImage||{}).large||'',d:m.description?alTxt(m.description):'',c:who.slice(0,an?2:1),h:(an?'ala:':'alm:')+m.id,va:m.averageScore?Math.round(m.averageScore)/10:0,vc:m.popularity||0,r:dt,o:(m.title&&(m.title.romaji||m.title.native))||'',ts,...(an?{nt:(m.title&&m.title.native)||'',mv:m.format==='MOVIE'?1:0}:{})}}
 const alType=t=>t==='manga'?'MANGA':'ANIME';
 async function alPage(t,o){if(t==='jogo')return gmPage(o);if(t==='livro'||t==='hq')return bkPage(t,o);if(/^musica/.test(t))return muPage(t,o);const yr=String(o.y||''),ym=yr.match(/^(\d{4})(s?)$/),v={page:o.page||1,per:o.per||30,type:alType(t),sort:o.q&&!o.sort?['SEARCH_MATCH','POPULARITY_DESC']:[o.sort||'POPULARITY_DESC']};
  if(o.q)v.search=o.q;if(o.g&&ALGR[o.g])v.genre=ALGR[o.g];if(ym){const a=+ym[1],b=ym[2]?a+9:a;v.yg=(a-1)*10000+1231;v.yl=(b+1)*10000}
  /* sem ano escolhido: ordem por data ignora obras sem data e as ainda não lançadas */
  else if(/START_DATE/.test(v.sort[0])){const d=new Date();v.yg=10000000;v.yl=d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate()+1}
  const d=await alQ(`query($page:Int,$per:Int,$type:MediaType,$search:String,$sort:[MediaSort],$genre:String,$yg:FuzzyDateInt,$yl:FuzzyDateInt){Page(page:$page,perPage:$per){pageInfo{hasNextPage} media(type:$type,search:$search,sort:$sort,genre:$genre,startDate_greater:$yg,startDate_lesser:$yl,isAdult:false){${ALF}}}}`,v);
- return{more:d.Page.pageInfo.hasNextPage,l:d.Page.media.map(alObj)}}
+ let l=d.Page.media.map(alObj);if(t==='anime'){if(o.q&&v.page===1&&!o.g&&!o.y)l=await ptAnSearch(o.q,l);ptAnime(l)}
+ return{more:d.Page.pageInfo.hasNextPage,l}}
 /* catálogo */
 const AS={t:'',k:'track',q:'',g:'',y:'',o:'pop',l:null,p:0,more:1,busy:0,err:'',key:'',hot:{}};
 function aniP(t){if(AS.t!==t)Object.assign(AS,{t,q:'',g:'',y:'',o:'pop',l:null,p:0,more:1,busy:0,err:'',key:''});alGo();
@@ -1507,11 +1508,12 @@ function aniP(t){if(AS.t!==t)Object.assign(AS,{t,q:'',g:'',y:'',o:'pop',l:null,p
  <div id="ares"${mu?' class="musq"':''}>${alBody()}</div>
  <p class="mu fnote">${mu?(MUS==='spotify'?'Dados e capas de músicas vêm do <a href="https://open.spotify.com/" target="_blank" rel="noopener" style="color:var(--ac)">Spotify</a>.':'Dados, capas e prévias de músicas vêm do iTunes (Apple Music). Sem busca, a lista mostra as mais tocadas no Brasil.'):bk?`Dados e capas de ${t==='hq'?'quadrinhos':'livros'} vêm da <a href="https://openlibrary.org/" target="_blank" rel="noopener" style="color:var(--ac)">Open Library</a>. Títulos e descrições no idioma em que estão lá.`:gm?`Dados e capas de jogos vêm da ${GMS==='rawg'?'<a href="https://rawg.io/" target="_blank" rel="noopener" style="color:var(--ac)">RAWG</a>':'<a href="https://www.igdb.com/" target="_blank" rel="noopener" style="color:var(--ac)">IGDB</a>'}. Descrições em inglês, como estão lá.`:`Dados e capas de ${an?'animes':'mangás'} vêm da <a href="https://anilist.co/" target="_blank" rel="noopener" style="color:var(--ac)">AniList</a>. Sinopses em inglês, como estão na AniList.`}</p>`}
 function alKey(){return[AS.t,AS.k,AS.q.trim(),AS.g,AS.y,AS.o].join('|')}
-async function alGo(reset){const key=alKey();if(reset||AS.key!==key)Object.assign(AS,{key,l:null,p:0,more:1,err:''});if(AS.busy||AS.l&&!reset)return;await alNext()}
-async function alNext(){if(AS.busy||!AS.more)return;const key=AS.key;AS.busy=1;AS.err='';alRender();
+/* cada busca nova tem um número: a resposta de uma busca antiga, que chega atrasada, é ignorada e não trava a atual */
+async function alGo(reset){const key=alKey();if(reset||AS.key!==key)Object.assign(AS,{key,l:null,p:0,more:1,err:'',busy:0,run:(AS.run||0)+1});if(AS.busy||AS.l&&!reset)return;await alNext()}
+async function alNext(){if(AS.busy||!AS.more)return;const run=AS.run;AS.busy=1;AS.err='';alRender();
  const so=/^(jogo|livro|hq|musica)$/.test(AS.t)?AS.o:{pop:'POPULARITY_DESC',top:'SCORE_DESC',new:'START_DATE_DESC',old:'START_DATE'}[AS.o];
- try{const r=await alPage(AS.t==='musica'&&AS.k==='album'?'musica:album':AS.t,{q:AS.q.trim(),g:AS.g,y:AS.y,sort:so,page:AS.p+1});if(AS.key!==key)return;AS.p++;AS.more=r.more;const hs=new Set((AS.l||[]).map(m=>m.h));AS.l=(AS.l||[]).concat(r.l.filter(m=>!hs.has(m.h)))}
- catch(e){if(AS.key===key)AS.err=e.message}finally{if(AS.key===key)AS.busy=0}alRender()}
+ try{const r=await alPage(AS.t==='musica'&&AS.k==='album'?'musica:album':AS.t,{q:AS.q.trim(),g:AS.g,y:AS.y,sort:so,page:AS.p+1});if(AS.run!==run)return;AS.p++;AS.more=r.more;const hs=new Set((AS.l||[]).map(m=>m.h));AS.l=(AS.l||[]).concat(r.l.filter(m=>!hs.has(m.h)))}
+ catch(e){if(AS.run===run)AS.err=e.message}finally{if(AS.run===run)AS.busy=0}alRender()}
 function alBody(){const an=AS.t==='anime',q=AS.q.trim();let h='';
  if(!q&&!AS.g&&!AS.y&&AS.o==='pop'&&AS.t!=='musica'){const hot=AS.hot[AS.t];if(!hot)alHot(AS.t);h+=sec(AS.t==='jogo'?'Jogos em alta':AS.t==='livro'?'Livros em alta':AS.t==='hq'?'Quadrinhos em alta':an?'Em alta agora':'Mangás em alta',hot&&hot.l?`<div class="grid r1">${hot.l.slice(0,12).map(fcard).join('')}</div>`:hot&&hot.err?`<div class="em">${E(hot.err)}</div>`:`<div class="grid r1">${'<div class="sk"></div>'.repeat(12)}</div>`,`<small>${AS.t==='jogo'?'Lançamentos recentes mais aguardados':/^(livro|hq)$/.test(AS.t)?'Os mais procurados na Open Library':'Mais assistidos e lidos nesta semana'}</small>`)}
  const L=AS.l||[];
@@ -1521,10 +1523,48 @@ function alRender(){const e=$('#ares');if(e)e.innerHTML=alBody()}
 async function alHot(t){if(AS.hot[t])return AS.hot[t];const o=AS.hot[t]={};try{o.l=(await alPage(t,{sort:'TRENDING_DESC',per:20})).l}catch(e){o.err=e.message}
  if(/^#acervo-(anime|manga|jogo|livro|hq|musica)$/.test(location.hash))alRender();else if(!location.hash||location.hash==='#home')render();return o}
 /* detalhes na página da obra */
-async function alItem(id){const x=I[id],gm=x&&/^(igdb|rawg):\d+$/.test(x.h||''),bk=x&&/^olh?:OL\d+W$/.test(x.h||''),m=x&&/^al[am]:(\d+)$/.exec(x.h||'');if(!m&&!gm&&!bk||x.tmd)return;x.tmd=1;
+async function alItem(id){ptSin(id);const x=I[id],gm=x&&/^(igdb|rawg):\d+$/.test(x.h||''),bk=x&&/^olh?:OL\d+W$/.test(x.h||''),m=x&&/^al[am]:(\d+)$/.exec(x.h||'');if(!m&&!gm&&!bk||x.tmd)return;x.tmd=1;
  try{const o=bk?await bkGet('item?id='+encodeURIComponent(x.h)):gm?await gmGet('item?id='+encodeURIComponent(x.h)):alObj((await alQ(`query($id:Int){Media(id:$id){${ALF} description(asHtml:false)}}`,{id:+m[1]})).Media);
-  if(o.d)x.d=o.d;if(o.c.length)x.b=o.c.join(', ');if(o.g.length)x.g=o.g;if(!x.p&&o.p)x.p=o.p;if(o.ts)x.ts=o.ts;if(bk&&o.y&&(!x.y||x.y==='—'))x.y=o.y;
+  if(o.d&&!x.dpt)x.d=o.d;if(bk&&o.o&&(!x.o||fold(x.t)===fold(o.o))){if(fold(x.t)===fold(o.o))x.t=o.t;x.o=o.o}if(o.c.length)x.b=o.c.join(', ');if(o.g.length)x.g=o.g;if(!x.p&&o.p)x.p=o.p;if(o.ts)x.ts=o.ts;if(bk&&o.y&&(!x.y||x.y==='—'))x.y=o.y;
   const c=st.cat.find(c=>c.id===id);if(c){Object.assign(c,x);sv()}if(location.hash==='#i-'+id)render()}catch(e){x.tmd=0}}
+/* ===== nomes e sinopses em português ===== */
+const PTW=new Set('de que não uma um para com os dos das do da em no na nos nas pelo pela ao à às são é foi mais mas seu sua seus suas ele ela eles elas quando também já até sobre após entre depois você'.split(' ')),PTO=new Set('the of and to is in his her with for that from on by he she they who when their are was has el los las una y del con por su sus en al le les des une et du est dans qui sur aux il elle der die das und ist'.split(' '));
+/* mesmo teste de idioma do servidor (server/pt.js) */
+function isPt(s){const w=String(s||'').toLowerCase().match(/[a-zà-ÿ]+/g)||[];let p=0,o=0;for(const x of w){if(PTW.has(x))p++;if(PTO.has(x))o++}return p>o*1.3&&p>=Math.max(1,w.length*.08)}
+const SINR=/^(olh?:OL\d+W|(igdb|rawg|al[am]):\d+)$/;
+const PTT=new Set(),PTS=new Set();
+function ptKeep(x){if(st.cat.includes(x))sv()}
+function ptNota(x){return x.dpt==='traducao'?'<p class="mu" style="margin:-6px 0 14px;font-size:13px">Sinopse traduzida automaticamente.</p>':x.dpt==='wiki'&&x.dw?`<p class="mu" style="margin:-6px 0 14px;font-size:13px">Texto da <a href="https://pt.wikipedia.org/wiki/${encodeURIComponent(x.dw.replace(/ /g,'_'))}" target="_blank" rel="noopener" style="color:var(--ac)">Wikipédia</a> (CC BY-SA).</p>`:''}
+/* "Season 2" -> "Temporada 2": temporadas que o TMDB não separa */
+const ptTemp=t=>t.replace(/\bThe Final Season\b|\bFinal Season\b/i,'Temporada Final').replace(/\bSeason (\d+)/i,'Temporada $1').replace(/\b(\d+)(?:st|nd|rd|th) Season\b/i,'Temporada $1').replace(/\bPart (\d+)/i,'Parte $1');
+/* troca os nomes de uma lista de animes pelos usados no Brasil (TMDB). A lista aparece na hora, e os nomes entram logo depois */
+async function ptAnime(l){l=l.filter(o=>!o.pl);if(!l.length)return;l.forEach(o=>{o.pl=1});let t=[];
+ try{const r=await fetch(API+'/api/anime/titles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({l:l.slice(0,40).map(o=>({n:o.nt||'',e:o.t,y:+o.y||0,m:o.mv||0}))})});if(!r.ok)throw 0;t=(await r.json()).t||[]}catch(e){}
+ let n=0;const ok=t.length>0;l.forEach((o,i)=>{const v=t[i]||ptTemp(o.t),x=I[mid(o.h)];if(!ok)o.pl=0;if(v!==o.t){o.t=v;n=1}if(!x)return;PTT.add(x.id);if(ok)x.pl=1;else delete x.pl;if(x.t!==v){x.t=v;n=1}if(!x.o&&o.o)x.o=o.o});
+ if(n)ptDraw();return ok}
+function ptDraw(){clearTimeout(ptDraw.t);ptDraw.t=setTimeout(()=>{const ae=document.activeElement;if($('#ares'))alRender();else if(!(ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))&&/^#?$|^#(home|lib|u-|i-|stats|cols)/.test(location.hash))render();const q=$('#q');if(q&&q.value.trim()&&document.activeElement===q)srch(q.value)},60)}
+/* busca de animes pelo nome em português: o TMDB diz o título original, e a AniList acha a obra */
+async function ptAnSearch(q,l){try{const c=new AbortController(),k=setTimeout(()=>c.abort(),5000),r=await fetch(API+'/api/anime/search?q='+encodeURIComponent(q),{signal:c.signal});clearTimeout(k);if(!r.ok)return l;
+  const n=((await r.json()).n||[]).slice(0,4);if(!n.length)return l;const v={};n.forEach((x,i)=>v['s'+i]=x);
+  const d=await alQ(`query(${n.map((x,i)=>`$s${i}:String`).join(',')}){${n.map((x,i)=>`a${i}:Page(perPage:2){media(search:$s${i},type:ANIME,sort:[SEARCH_MATCH,POPULARITY_DESC],isAdult:false){${ALF}}}`).join(' ')}}`,v),hs=new Set(l.map(m=>m.h)),add=[];
+  n.forEach((x,i)=>((d['a'+i]||{}).media||[]).forEach(m=>{const o=alObj(m);if(!hs.has(o.h)){hs.add(o.h);add.push(o)}}));
+  return l.length?[...l.slice(0,3),...add,...l.slice(3)]:add}catch(e){return l}}
+/* livros, quadrinhos e animes já salvos com o nome em outra língua: troca só o nome. A estante (nota, data, resenha) usa o id, que não muda */
+async function ptSaved(){if(ptSaved.on)return;ptSaved.on=1;
+ try{const all=Object.values(I).filter(x=>x.ext&&!x.pl&&!PTT.has(x.id)),bk=all.filter(x=>/^olh?:OL\d+W$/.test(x.h||'')).slice(0,40),an=all.filter(x=>/^ala:\d+$/.test(x.h||'')).slice(0,40);[...bk,...an].forEach(x=>PTT.add(x.id));let n=0;
+  if(bk.length)try{const r=await fetch(API+'/api/books/titles?ids='+bk.map(x=>x.h).join(','));if(r.ok){const j=await r.json();bk.forEach(x=>{const v=j[x.h];x.pl=1;if(v&&v.t&&v.o&&fold(x.t)===fold(v.o)){x.t=v.t;x.o=v.o;n=1}})}}catch(e){}
+  if(an.length)try{const d=await alQ(`query($i:[Int]){Page(perPage:50){media(id_in:$i,type:ANIME){${ALF}}}}`,{i:an.map(x=>+x.h.slice(4))}),l=d.Page.media.map(alObj);await ptAnime(l)}catch(e){}
+  if([...bk,...an].some(x=>st.cat.includes(x)))sv();if(n)ptDraw();if(all.length>bk.length+an.length)setTimeout(ptSaved,1500)}finally{ptSaved.on=0}}
+const _renP=render;render=function(){const r=_renP.apply(this,arguments);clearTimeout(ptSaved.t);ptSaved.t=setTimeout(ptSaved,1200);return r};
+/* sinopse em português: servidor (TMDB, edição brasileira ou tradução) e, sem ela, a Wikipédia em português */
+const WDP={ol:'P648',olh:'P648',ala:'P8729',alm:'P8731',igdb:'P9043'};
+async function ptSin(id){const x=I[id];if(!x||x.dpt||PTS.has(id)||!SINR.test(x.h||''))return;if(isPt(x.d)){x.dpt='original';return}PTS.add(id);let d='',src='',dw='';
+ try{const r=await fetch(API+'/api/synopsis?h='+encodeURIComponent(x.h));if(r.ok){const j=await r.json();if(j&&j.d){d=j.d;src=j.src||'original'}}}catch(e){}
+ if(!d)try{const[k,v]=x.h.split(':'),p=WDP[k];if(p){const W='https://www.wikidata.org/w/api.php?format=json&origin=*&action=',s=await fetch(W+'query&list=search&srlimit=1&srsearch='+encodeURIComponent(`haswbstatement:${p}=${v}`)).then(r=>r.json()),q=((s.query||{}).search||[])[0];
+   if(q){const e=await fetch(W+'wbgetentities&props=sitelinks&sitefilter=ptwiki&ids='+q.title).then(r=>r.json()),w=((((e.entities||{})[q.title]||{}).sitelinks||{}).ptwiki||{}).title;
+    if(w){const t=await fetch('https://pt.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=extracts&exintro=1&explaintext=1&exsentences=4&redirects=1&titles='+encodeURIComponent(w)).then(r=>r.json()),g=Object.values((t.query||{}).pages||{})[0]||{};if(g.extract&&g.extract.length>60){d=g.extract.trim();src='wiki';dw=w}}}}}catch(e){}
+ if(!d)return;
+ x.d=d;x.dpt=src;if(dw)x.dw=dw;ptKeep(x);if(location.hash==='#i-'+id)render()}
 /* busca do topo */
 async function alSearch(q){try{const[a,b]=await Promise.all(['anime','manga'].map(t=>alPage(t,{q,per:4})));return[...a.l.slice(0,3),...b.l.slice(0,3)]}catch(e){return[]}}
 
@@ -1565,7 +1605,7 @@ const BKG=['Fantasia','Ficção científica','Romance','Mistério','Suspense','T
 function bkGet(path){if(BKQ[path])return BKQ[path];const p=fetch(API+'/api/books/'+path).then(async r=>{const j=await r.json().catch(()=>null);if(!r.ok){const e=new Error(r.status===404&&!j?'A busca de livros ainda não chegou ao servidor. Tente de novo em alguns minutos.':j&&j.error||'A Open Library não respondeu agora. Tente de novo.');e.s=r.status;throw e}return j});
  BKQ[path]=p;p.catch(()=>delete BKQ[path]);return p}
 async function bkPage(t,o){const so={TRENDING_DESC:'trend',POPULARITY_DESC:'pop'}[o.sort]||o.sort||'pop',q=new URLSearchParams({kind:t==='hq'?'hq':'livro',page:o.page||1,per:Math.min(o.per||30,40),sort:so});if(o.q)q.set('q',o.q);if(o.g)q.set('genre',o.g);if(o.y)q.set('year',o.y);
- const j=await bkGet('list?'+q);return{more:!!j.more,l:(j.results||[]).map(x=>({...x,c:Array.isArray(x.c)?x.c:[]}))}}
+ const j=await bkGet('list?'+q);return{more:!!j.more,l:(j.results||[]).map(x=>({...x,pl:x.o?1:0,c:Array.isArray(x.c)?x.c:[]}))}}
 
 /* ===== Música: Spotify (ou iTunes) pelo servidor ===== */
 const MUG=['Pop','Rock','Hip-hop','MPB','Sertanejo','Funk','Pagode e samba','Forró','Eletrônica','Indie','R&B','K-pop','Jazz','Clássica','Metal','Reggae','Gospel'],MUQ={},MZ={};let MUS='itunes';
