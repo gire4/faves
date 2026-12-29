@@ -60,6 +60,22 @@ test('atividade junta resenhas, registros e favoritos de todos os perfis, com cu
   assert.equal((await call('GET', '/api/avatar?u=ninguem')).status, 404);
 });
 
+test('notas com meia estrela passam pelo feed e pela avaliação aberta', async () => {
+  const t = (await call('POST', '/api/signup', { username: 'meia', email: 'meia@ex.com', password: '12345678' })).body.token;
+  const k = 'me' + Date.UTC(2026, 11, 20), ts = Date.UTC(2026, 11, 21);
+  await call('PUT', '/api/state', { data: {
+    lib: { a: { s: 'done', r: 2.5, d: '2026-12-01' }, b: { s: 'done', r: 4 }, c: { s: 'done', r: 4.3, d: '2026-12-02' }, d: { s: 'done', r: 99, d: '2026-12-03' }, e: { s: 'done', r: 'x', d: '2026-12-04' } },
+    rev: { z: [{ u: 'me', t: 'Quase perfeito.', r: 4.5, k, d: '2026-12-20' }] },
+    act: [{ u: 'me', t: 'assistiu', id: 'b', r: 3.5, ts }],
+  } }, t);
+  _clearFeedCache();
+  const ev = (await call('GET', '/api/feed')).body.events.filter(e => e.u === 'meia');
+  assert.deepEqual(Object.fromEntries(ev.map(e => [e.id, e.r])), { a: 2.5, b: 3.5, c: 4.5, d: 5, e: 0, z: 4.5 });
+  assert.equal((await call('GET', '/api/review?u=meia&k=' + k)).body.review.r, 4.5);
+  const lib = (await call('GET', '/api/profile?u=meia')).body.profile.lib;
+  assert.equal(lib.a.r, 2.5);
+});
+
 test('configuração do Pix aceita os tipos de chave e recusa formatos estranhos', async () => {
   const { pixConfig } = await import('../server.js');
   const base = { PIX_NAME: 'José da Silva Júnior Pereira Santos', PIX_CITY: 'São José dos Campos' };
