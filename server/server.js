@@ -657,6 +657,8 @@ async function getFeed() {
 }
 const avTag = av => crypto.createHash('sha1').update(av).digest('base64url').slice(0, 10);
 const PEOPLE_MAX = 40;
+/* nota de 0 a 5, de meia em meia estrela */
+const nota = v => Math.max(0, Math.min(5, Math.round((Number(v) || 0) * 2) / 2));
 export function buildFeed(rows, hidden = new Set()) {
   const ev = [], users = {}, cat = {}, likes = {}, people = [];
   for (const row of rows) {
@@ -677,7 +679,7 @@ export function buildFeed(rows, hidden = new Set()) {
         const ts = m ? Number(m[1]) : DAY_RE.test(str(r.d)) ? Date.parse(r.d + 'T12:00:00Z') : 0;
         if (!ts || hidden.has(h + ':' + k)) continue;
         if (DAY_RE.test(str(r.d))) revDays.add(id + '|' + r.d);
-        mine.push({ t: 'review', id, ts, r: Math.max(0, Math.min(5, r.r | 0)), x: str(r.t).slice(0, 1500), k, d: DAY_RE.test(str(r.d)) ? r.d : '', e: r.e ? 1 : 0 });
+        mine.push({ t: 'review', id, ts, r: nota(r.r), x: str(r.t).slice(0, 1500), k, d: DAY_RE.test(str(r.d)) ? r.d : '', e: r.e ? 1 : 0 });
       }
     }
     const logged = new Set();
@@ -687,11 +689,11 @@ export function buildFeed(rows, hidden = new Set()) {
       if (!t) continue;
       if (t === 'log') logged.add(a.id);
       const l = obj(lib[a.id]) || {};
-      mine.push({ t, id: a.id, ts: a.ts, r: t === 'log' ? Math.max(0, Math.min(5, (a.r || l.r) | 0)) : 0, d: t === 'log' && DAY_RE.test(str(l.d)) ? l.d : '' });
+      mine.push({ t, id: a.id, ts: a.ts, r: t === 'log' ? nota(a.r || l.r) : 0, d: t === 'log' && DAY_RE.test(str(l.d)) ? l.d : '' });
     }
     for (const [id, l] of Object.entries(lib)) {
       if (!okId(id) || !obj(l) || l.s !== 'done' || !DAY_RE.test(str(l.d)) || logged.has(id) || revDays.has(id + '|' + l.d)) continue;
-      mine.push({ t: 'log', id, ts: Date.parse(l.d + 'T12:00:00Z'), r: Math.max(0, Math.min(5, l.r | 0)), d: l.d });
+      mine.push({ t: 'log', id, ts: Date.parse(l.d + 'T12:00:00Z'), r: nota(l.r), d: l.d });
     }
     const pf = obj(d.pf) || {}, av = str(pf.av);
     users[h] = { n: row.display_name || row.username, h: row.username, av: AVATAR_RE.test(av) ? avTag(av) : GIF_RE.test(av) ? av : '' };
@@ -735,7 +737,7 @@ async function findReview(handle, key) {
     const c = (Array.isArray(d.cat) ? d.cat : []).find(x => obj(x) && x.id === id);
     const l = obj(obj(d.lib) && d.lib[id]) || {};
     const m = /^me(\d{12,14})$/.exec(key);
-    return { u, review: { id, x: str(r.t).slice(0, 5000), r: Math.max(0, Math.min(5, r.r | 0)), d: DAY_RE.test(str(r.d)) ? r.d : '', e: r.e ? 1 : 0, ts: m ? Number(m[1]) : 0, f: l.f ? 1 : 0 },
+    return { u, review: { id, x: str(r.t).slice(0, 5000), r: nota(r.r), d: DAY_RE.test(str(r.d)) ? r.d : '', e: r.e ? 1 : 0, ts: m ? Number(m[1]) : 0, f: l.f ? 1 : 0 },
       cat: c ? { id: c.id, t: c.t, y: c.y, p: c.p, h: c.h, b: c.b, g: c.g } : null, av: avOf(s.data) };
   }
   return null;
