@@ -107,7 +107,15 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at BIGINT NOT NULL,
   read INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);`);
+CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);
+CREATE TABLE IF NOT EXISTS suggestions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  read INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);`);
   const one = async (sql, args) => row((await pool.query(sql, args)).rows[0]);
   const run = (sql, args) => pool.query(sql, args);
   return {
@@ -177,6 +185,13 @@ CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);`);
     notes: async uid => (await pool.query('SELECT * FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT 50', [uid])).rows.map(row),
     unread: async uid => Number((await one('SELECT COUNT(*) AS n FROM notifications WHERE user_id = $1 AND read = 0', [uid])).n),
     readNotes: (uid, id) => (id ? run('UPDATE notifications SET read = 1 WHERE user_id = $1 AND id = $2', [uid, id]) : run('UPDATE notifications SET read = 1 WHERE user_id = $1', [uid])),
+    addSug: (uid, body, now) => run('INSERT INTO suggestions (user_id, body, created_at) VALUES ($1,$2,$3)', [uid, body, now]),
+    sugs: async since => (await pool.query('SELECT g.id, g.body, g.created_at, g.read, u.username, u.display_name FROM suggestions g JOIN users u ON u.id = g.user_id WHERE g.created_at >= $1 ORDER BY g.read, g.created_at DESC, g.id DESC LIMIT 300', [since])).rows.map(row),
+    sugsNew: async since => Number((await one('SELECT COUNT(*) AS n FROM suggestions WHERE read = 0 AND created_at >= $1', [since])).n),
+    sugsOf: async (uid, since) => Number((await one('SELECT COUNT(*) AS n FROM suggestions WHERE user_id = $1 AND created_at >= $2', [uid, since])).n),
+    readSug: id => run('UPDATE suggestions SET read = 1 WHERE id = $1', [id]),
+    delSug: id => run('DELETE FROM suggestions WHERE id = $1', [id]),
+    delOldSugs: before => run('DELETE FROM suggestions WHERE created_at < $1', [before]),
     recentComments: async limit => (await pool.query("SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id WHERE c.status = 'ok' ORDER BY c.created_at DESC LIMIT $1", [limit])).rows.map(row),
     recentStates: async limit => (await pool.query('SELECT u.username, u.display_name, s.data, s.updated_at FROM states s JOIN users u ON u.id = s.user_id ORDER BY s.updated_at DESC LIMIT $1', [limit])).rows,
     putState: (uid, data, now) => run(`INSERT INTO states (user_id, data, updated_at) VALUES ($1,$2,$3)
@@ -287,7 +302,15 @@ CREATE INDEX IF NOT EXISTS submissions_user ON submissions(user_id);`);
   created_at INTEGER NOT NULL,
   read INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);`);
+CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);
+CREATE TABLE IF NOT EXISTS suggestions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  read INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);`);
   if (!db.prepare('PRAGMA table_info(sessions)').all().some(c => c.name === 'device'))
     db.exec("ALTER TABLE sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''; ALTER TABLE sessions ADD COLUMN last_at INTEGER NOT NULL DEFAULT 0");
   const p = sql => db.prepare(sql);
@@ -358,6 +381,13 @@ CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);`);
     unread: p('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read = 0'),
     readNote: p('UPDATE notifications SET read = 1 WHERE user_id = ? AND id = ?'),
     readAll: p('UPDATE notifications SET read = 1 WHERE user_id = ?'),
+    addSug: p('INSERT INTO suggestions (user_id, body, created_at) VALUES (?, ?, ?)'),
+    sugs: p('SELECT g.id, g.body, g.created_at, g.read, u.username, u.display_name FROM suggestions g JOIN users u ON u.id = g.user_id WHERE g.created_at >= ? ORDER BY g.read, g.created_at DESC, g.id DESC LIMIT 300'),
+    sugsNew: p('SELECT COUNT(*) AS n FROM suggestions WHERE read = 0 AND created_at >= ?'),
+    sugsOf: p('SELECT COUNT(*) AS n FROM suggestions WHERE user_id = ? AND created_at >= ?'),
+    readSug: p('UPDATE suggestions SET read = 1 WHERE id = ?'),
+    delSug: p('DELETE FROM suggestions WHERE id = ?'),
+    delOldSugs: p('DELETE FROM suggestions WHERE created_at < ?'),
     recentComments: p("SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id WHERE c.status = 'ok' ORDER BY c.created_at DESC LIMIT ?"),
     recentStates: p('SELECT u.username, u.display_name, s.data, s.updated_at FROM states s JOIN users u ON u.id = s.user_id ORDER BY s.updated_at DESC LIMIT ?'),
     putState: p(`INSERT INTO states (user_id, data, updated_at) VALUES (?, ?, ?)
@@ -427,6 +457,13 @@ CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);`);
     notes: async uid => s.notes.all(uid).map(row),
     unread: async uid => Number(s.unread.get(uid).n),
     readNotes: async (uid, id) => { if (id) s.readNote.run(uid, id); else s.readAll.run(uid); },
+    addSug: async (...a) => { s.addSug.run(...a); },
+    sugs: async since => s.sugs.all(since).map(row),
+    sugsNew: async since => Number(s.sugsNew.get(since).n),
+    sugsOf: async (uid, since) => Number(s.sugsOf.get(uid, since).n),
+    readSug: async id => { s.readSug.run(id); },
+    delSug: async id => { s.delSug.run(id); },
+    delOldSugs: async before => { s.delOldSugs.run(before); },
     recentComments: async limit => s.recentComments.all(limit).map(row),
     putState: async (...a) => { s.putState.run(...a); },
     close: async () => db.close(),

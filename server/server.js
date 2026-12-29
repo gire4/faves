@@ -61,6 +61,10 @@ const searchKey = (username, name) => fold(`${username} ${name || ''}`);
 // O servidor liga mesmo se o banco falhar, e tenta de novo a cada 10 s.
 // Assim /api/health mostra o erro em vez de o serviço cair.
 let db = null, dbError = null;
+// sugestões do site: cada uma fica guardada por 15 dias. A limpeza roda ao ligar o servidor
+// (no plano grátis ele dorme e acorda várias vezes) e depois de hora em hora.
+const SUG_DAYS = 15, sugSince = () => Date.now() - SUG_DAYS * 864e5;
+export const purgeSugs = () => db.delOldSugs(sugSince());
 const hideUrls = t => String(t).replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[endereço oculto]');
 export const ready = (async () => {
   for (;;) {
@@ -68,6 +72,7 @@ export const ready = (async () => {
       db = await openStore({ databaseUrl: process.env.DATABASE_URL, dbPath: DB_PATH });
       // contas antigas ganham a chave de busca sem acento
       for (const u of await db.missingKeys()) await db.setKey(u.id, searchKey(u.username, u.display_name));
+      await purgeSugs();
       dbError = null;
       console.log(`Banco conectado (${db.kind})`);
       return;
@@ -120,7 +125,7 @@ async function auth(req) {
   if (user && Date.now() - Number(s.last_at || 0) > 5 * 60e3) db.touchSession(s.token_hash, Date.now()).catch(() => {});
   return user ? { user, tokenHash: s.token_hash } : null;
 }
-setInterval(() => db && Promise.all([db.delExpired(Date.now()), db.delExpiredTokens(Date.now())]).catch(e => console.error(hideUrls(e.message))), 36e5).unref();
+setInterval(() => db && Promise.all([db.delExpired(Date.now()), db.delExpiredTokens(Date.now()), purgeSugs()]).catch(e => console.error(hideUrls(e.message))), 36e5).unref();
 
 // ---------- limite de tentativas ----------
 const hits = new Map();
@@ -854,8 +859,28 @@ routes['GET /api/mod/overview'] = async (req, a) => {
   if (!m) throw new HttpError(403, 'Você não faz parte da moderação.');
   const counts = Object.fromEntries((await db.subCounts()).map(x => [x.status, Number(x.n)]));
   if (m.perms.includes('comments')) counts.held = (await db.heldComments()).length + (await db.flagsByStatus('held')).length;
+  counts.sugs = await db.sugsNew(sugSince());
   return [200, { mod: m, counts, ownerConfigured: owners().size > 0 }];
 };
+// sugestões para o site (menu "Sugestões"): qualquer pessoa com conta envia, toda a moderação lê
+routes['POST /api/suggestions'] = async (req, a) => {
+  if (limited('sug:' + a.user.id, 5, 3600e3)) throw new HttpError(429, 'Você enviou muitas sugestões seguidas. Tente de novo mais tarde.');
+  const b = await readJson(req), t = str(b.t).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  if (t.length < 10) throw new HttpError(400, 'Escreva um pouco mais: a sugestão precisa ter pelo menos 10 caracteres.');
+  if (t.length > 1000) throw new HttpError(400, 'A sugestão pode ter no máximo 1000 caracteres.');
+  const sc = screen(t);
+  if (sc.action === 'block') throw new HttpError(400, `Essa sugestão não pode ser enviada: ${sc.reasons.join(', ')}.`);
+  if ((await db.sugsOf(a.user.id, sugSince())) >= 20) throw new HttpError(429, 'Você já enviou 20 sugestões nos últimos dias. Aguarde um pouco para enviar outra.');
+  await db.addSug(a.user.id, t, Date.now());
+  return [201, { ok: true }];
+};
+async function needMod(a) { if (!(await modInfo(a.user))) throw new HttpError(403, 'Você não faz parte da moderação.'); }
+routes['GET /api/mod/suggestions'] = async (req, a) => {
+  await needMod(a);
+  return [200, { days: SUG_DAYS, suggestions: (await db.sugs(sugSince())).map(x => ({ id: x.id, t: x.body, u: x.username, n: x.display_name || x.username, at: x.created_at, exp: x.created_at + SUG_DAYS * 864e5, read: Number(x.read) === 1 })) }];
+};
+routes['POST /api/mod/suggestions/read'] = async (req, a) => { await needMod(a); await db.readSug(Number((await readJson(req)).id) || 0); return [200, { ok: true }]; };
+routes['DELETE /api/mod/suggestions'] = async (req, a, url) => { await needMod(a); await db.delSug(Number(url.searchParams.get('id')) || 0); return [204]; };
 routes['GET /api/mod/submissions'] = async (req, a, url) => {
   const st = str(url.searchParams.get('status')) || 'pending';
   if (!['pending', 'approved', 'rejected', 'removed'].includes(st)) throw new HttpError(400, 'Status inválido.');
