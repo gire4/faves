@@ -27,6 +27,12 @@ Para funcionar, a dona do repositório precisa fazer uma vez:
 
 O site lê o `tmdb.json` direto do GitHub, então a lista nova aparece logo depois de cada rodada.
 
+## Nomes e sinopses em português
+- **Livros e quadrinhos**: o título vem da edição em português da Open Library, de preferência a brasileira. O título original continua valendo na busca.
+- **Animes**: o nome e a sinopse vêm do TMDB em português, achados pelo título original e pelo ano.
+- **Sinopses**: o servidor usa, nesta ordem, o texto que já existe em português e a tradução automática (guardada no banco, para não traduzir duas vezes). Se não houver nenhum dos dois, o site procura a introdução da Wikipédia em português.
+- **Tradução automática (opcional)**: crie uma chave em aistudio.google.com e cole no Render em `GEMINI_API_KEY`. Sem a chave, o que não existir em português aparece no idioma original.
+
 ## Contas e servidor
 A pasta `server/` tem o servidor de contas, em Node.js 22.5 ou mais novo. Ele guarda os dados num banco Postgres (no ar, usamos o Neon) ou, no computador, num arquivo SQLite.
 

@@ -14,6 +14,9 @@
 //   SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET  app do Spotify para o catálogo de música. Sem ele,
 //                    a música vem da busca do iTunes (grátis, sem chave).
 //   RAWG_KEY         chave da RAWG (rawg.io/apidocs): usada nos jogos quando a IGDB não está configurada.
+//   GEMINI_API_KEY   chave do Google AI Studio (aistudio.google.com) para traduzir as sinopses que só existem
+//                    em outra língua. Sem ela, essas sinopses aparecem no idioma original.
+//                    GEMINI_MODEL troca o modelo.
 //   GOOGLE_CLIENT_ID ID de cliente OAuth do Google (Google Cloud > Credenciais). Sem ele, o
 //                    botão "Continuar com o Google" não aparece no site.
 //   BREVO_API_KEY    chave da Brevo para enviar os e-mails de recuperação de senha e verificação
@@ -36,6 +39,7 @@ import { openStore } from './store.js';
 import { makeTmdb } from './tmdb.js';
 import { makeGames, GENEROS } from './games.js';
 import { makeBooks, GENEROS_LIVRO } from './books.js';
+import { isPt, makeTranslator } from './pt.js';
 import { makeMusic, GENEROS_MUSICA } from './music.js';
 import { makeMailer, resetMail, verifyMail } from './mail.js';
 import { screen } from './automod.js';
@@ -187,6 +191,36 @@ async function tmdbCall(req, fn) {
 const COVERS_LATE = () => makeCovers({ tmdb: TMDB, games: GAMES, anilistBase: process.env.ANILIST_BASE || undefined, olBase: process.env.OPENLIBRARY_BASE || undefined, itunesBase: process.env.ITUNES_BASE || undefined });
 const GAMES = makeGames({ igdbId: process.env.IGDB_CLIENT_ID, igdbSecret: process.env.IGDB_CLIENT_SECRET, rawgKey: process.env.RAWG_KEY, igdbBase: process.env.IGDB_BASE || undefined, twitchBase: process.env.TWITCH_BASE || undefined, rawgBase: process.env.RAWG_BASE || undefined });
 const BOOKS = makeBooks({ olBase: process.env.OPENLIBRARY_BASE || undefined });
+const TRAD = makeTranslator({ key: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL, base: process.env.GEMINI_BASE || undefined });
+const ANILIST = process.env.ANILIST_BASE || 'https://graphql.anilist.co';
+const tira = v => String(v || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&').replace(/\n{3,}/g, '\n\n').trim();
+// sinopse original de uma obra, buscada na fonte dela (o texto nunca vem de quem chama a API)
+async function sinopseOrig(h) {
+  if (/^olh?:/.test(h)) { const b = await BOOKS.item(h); return b && { t: b.t, d: b.d }; }
+  if (/^(igdb|rawg):/.test(h)) { const g = await GAMES.item(h); return g && { t: g.t, d: g.d }; }
+  const r = await fetch(ANILIST, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ query: 'query($id:Int){Media(id:$id){title{romaji english native} startDate{year} format description(asHtml:false)}}', variables: { id: +h.slice(4) } }) });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error('AniList ' + r.status);
+  const m = ((await r.json()).data || {}).Media; if (!m) return null;
+  return { t: m.title.english || m.title.romaji || '', d: tira(m.description), an: { n: m.title.native, e: m.title.english || m.title.romaji, y: (m.startDate || {}).year, m: m.format === 'MOVIE' } };
+}
+const sinBusy = new Map();
+// devolve { d, src }: a sinopse em português e de onde ela veio, ou d vazio quando não há
+function sinopse(h) {
+  if (sinBusy.has(h)) return sinBusy.get(h);
+  const p = (async () => {
+    const c = await db.synopsis(h); if (c) return { d: c.body, src: c.src };
+    const o = await sinopseOrig(h); if (!o) return { d: '', src: '' };
+    let d = '', src = '';
+    if (h.startsWith('ala:') && TMDB.on) { const t = await TMDB.anime(o.an).catch(() => null); if (t && isPt(t.d)) { d = t.d; src = 'tmdb'; } }
+    if (!d && isPt(o.d)) return { d: o.d, src: 'original' };
+    if (!d && o.d) { d = await TRAD.toPt(o.d, o.t); src = d ? 'traducao' : ''; }
+    if (d) await db.putSynopsis(h, d, src, Date.now());
+    return { d, src };
+  })().finally(() => sinBusy.delete(h));
+  sinBusy.set(h, p); return p;
+}
 async function booksCall(req, fn) {
   if (limited('books:' + ip(req), 120, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
   try { return [200, await fn()]; }
@@ -408,6 +442,33 @@ const routes = {
     const id = str(url.searchParams.get('id'));
     if (!/^olh?:OL\d{1,10}W$/.test(id)) throw new HttpError(400, 'Livro inválido.');
     return booksCall(req, async () => { const b = await BOOKS.item(id); if (!b) throw new HttpError(404, 'Livro não encontrado.'); return b; });
+  },
+  'GET /api/synopsis': async (req, a, url) => {
+    const h = str(url.searchParams.get('h'));
+    if (!/^(olh?:OL\d{1,10}W|(igdb|rawg|al[am]):\d{1,9})$/.test(h)) throw new HttpError(400, 'Obra inválida.');
+    if (limited('sin:' + ip(req), 40, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
+    try { return [200, await sinopse(h)]; }
+    catch (e) { console.error('Sinopse:', e.message); throw new HttpError(502, 'Não deu para buscar a sinopse agora.'); }
+  },
+  // animes: nomes em português de uma lista da AniList, na mesma ordem (null quando não há)
+  'POST /api/anime/titles': async (req) => {
+    const l = ((await readJson(req)).l || []); if (!Array.isArray(l) || !l.length || l.length > 40) throw new HttpError(400, 'Lista inválida.');
+    return tmdbCall(req, async () => {
+      const out = new Array(l.length).fill(null); let i = 0;
+      const work = async () => { while (i < l.length) { const k = i++, x = l[k] || {}; const r = await TMDB.anime({ n: str(x.n).slice(0, 150), e: str(x.e).slice(0, 150), y: +x.y || 0, m: !!x.m }).catch(() => null); out[k] = r && r.t || null; } };
+      await Promise.all(Array.from({ length: 6 }, work));
+      return { t: out };
+    });
+  },
+  'GET /api/anime/search': async (req, a, url) => {
+    const q = str(url.searchParams.get('q')).trim().slice(0, 100); if (q.length < 2) throw new HttpError(400, 'Digite pelo menos 2 letras.');
+    return tmdbCall(req, async () => ({ n: await TMDB.animeNames(q) }));
+  },
+  // títulos em português das obras já salvas na estante
+  'GET /api/books/titles': async (req, a, url) => {
+    const ids = str(url.searchParams.get('ids')).split(',').filter(i => /^olh?:OL\d{1,10}W$/.test(i)).slice(0, 40);
+    if (!ids.length) throw new HttpError(400, 'Livro inválido.');
+    return booksCall(req, () => BOOKS.titles(ids));
   },
   'GET /api/music/list': async (req, a, url) => {
     const sp = url.searchParams, type = str(sp.get('type')) || 'track', q = str(sp.get('q')).trim().slice(0, 100), year = str(sp.get('year')), sort = str(sp.get('sort')) || 'pop', genre = str(sp.get('genre'));
@@ -1037,7 +1098,7 @@ async function serveAvatar(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]), 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
-const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item', 'GET /api/books/list', 'GET /api/books/item', 'GET /api/music/list', 'GET /api/music/item', 'GET /api/catalog']);
+const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item', 'GET /api/books/list', 'GET /api/books/item', 'GET /api/books/titles', 'GET /api/synopsis', 'POST /api/anime/titles', 'GET /api/anime/search', 'GET /api/music/list', 'GET /api/music/item', 'GET /api/catalog']);
 
 // ---------- arquivos do site ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp' };
