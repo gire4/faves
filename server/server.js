@@ -212,12 +212,12 @@ function sinopse(h) {
   const p = (async () => {
     const c = await db.synopsis(h); if (c) return { d: c.body, src: c.src };
     const o = await sinopseOrig(h); if (!o) return { d: '', src: '' };
-    let d = '', src = '';
+    let d = '', src = '', why = '';
     if (h.startsWith('ala:') && TMDB.on) { const t = await TMDB.anime(o.an).catch(() => null); if (t && isPt(t.d)) { d = t.d; src = 'tmdb'; } }
     if (!d && isPt(o.d)) return { d: o.d, src: 'original' };
-    if (!d && o.d) { d = await TRAD.toPt(o.d, o.t); src = d ? 'traducao' : ''; }
+    if (!d && o.d) { ({ d, why } = await TRAD.toPt(o.d, o.t)); src = d ? 'traducao' : ''; }
     if (d) await db.putSynopsis(h, d, src, Date.now());
-    return { d, src };
+    return why ? { d, src, why } : { d, src };
   })().finally(() => sinBusy.delete(h));
   sinBusy.set(h, p); return p;
 }
