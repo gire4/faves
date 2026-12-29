@@ -4,7 +4,7 @@ import http from 'node:http';
 import { isPt } from '../pt.js';
 
 // AniList, TMDB e Gemini falsos no mesmo servidor
-const seen = []; let gemini = 200;
+const seen = []; let gemini = 200, recita = 0;
 const fake = http.createServer((req, res) => {
   let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
     const u = new URL(req.url, 'http://x'), ok = (b, s = 200) => { res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
@@ -17,6 +17,7 @@ const fake = http.createServer((req, res) => {
       { title: 'Outro', original_title: '千と千尋の神隠し', release_date: '2023-01-01', genre_ids: [18], overview: 'Peça.' },
       { title: 'A Viagem de Chihiro', original_title: '千と千尋の神隠し', release_date: '2001-07-20', genre_ids: [16], original_language: 'ja', vote_count: 9, overview: 'Chihiro e os seus pais estão de mudança para uma cidade diferente.' }] });
     if (u.pathname === '/tmdb/search/tv') return ok({ results: [] });
+    if (u.pathname.includes(':generateContent') && recita > 0) { recita--; return ok({ candidates: [{ finishReason: 'RECITATION' }] }); }
     if (u.pathname.includes(':generateContent')) return ok({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'A menina está perdida em um mundo de espíritos e precisa trabalhar para a bruxa.' }] } }] }, gemini);
     ok({}, 404);
   });
@@ -53,7 +54,11 @@ test('sinopse: TMDB em português primeiro, depois tradução guardada no banco'
   assert.equal(n(), 1);
   assert.equal(seen.find(s => s.p.startsWith('/gem')).key, 'chave');
   assert.equal((await get('/api/synopsis?h=evil')).status, 400);
+  recita = 1; // resposta interrompida: tenta de novo com outras palavras
+  assert.match((await get('/api/synopsis?h=alm:4')).body.d, /^A menina/);
+  recita = 2;
+  assert.deepEqual((await get('/api/synopsis?h=alm:5')).body, { d: '', src: '', why: 'RECITATION' });
   gemini = 429; // limite do plano grátis: sem tradução agora, sem erro e sem guardar vazio
-  assert.deepEqual((await get('/api/synopsis?h=alm:3')).body, { d: '', src: '' });
+  assert.deepEqual((await get('/api/synopsis?h=alm:3')).body, { d: '', src: '', why: 'limite' });
   assert.ok(!(await getDb().synopsis('alm:3')));
 });
