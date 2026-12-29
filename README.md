@@ -37,6 +37,7 @@ O que ele faz:
 - A estante, o perfil e a biografia ficam no servidor, então dá para entrar de qualquer aparelho. O site salva no navegador na hora e envia ao servidor logo depois.
 - Troca de senha (os outros aparelhos saem da conta).
 - Limite de tentativas de login e de cadastro.
+- Sugestões para o site (`#sugestoes`): quem tem conta envia, e toda a equipe de moderação lê na aba **Sugestões** da Moderação. Cada sugestão é apagada sozinha 15 dias depois do envio (`SUG_DAYS` em `server/server.js`).
 - Serve também o próprio site (`index.html`, `filmes.json`, `tmdb.json`).
 
 ### Rodar no computador
