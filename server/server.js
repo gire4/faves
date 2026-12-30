@@ -725,9 +725,9 @@ const avTag = av => crypto.createHash('sha1').update(av).digest('base64url').sli
 const PEOPLE_MAX = 40;
 /* nota de 0 a 5, de meia em meia estrela */
 const nota = v => Math.max(0, Math.min(5, Math.round((Number(v) || 0) * 2) / 2));
-/* nota ou registro sem resenha também abre e recebe comentários: a chave é n_<obra> */
-const NOTA_KEY = /^n_(\w{1,38})$/;
-const notaKey = (id, l) => (l && (nota(l.r) || l.s === 'done') && NOTA_KEY.test('n_' + id) ? 'n_' + id : '');
+/* atividade sem resenha também abre e recebe curtidas e comentários: n_<obra> é a nota ou o registro, f_<obra> é o favorito */
+const ACT_KEY = /^([nf])_(\w{1,38})$/;
+const actKey = (p, id, l) => (l && (p === 'f' ? l.f : nota(l.r) || l.s === 'done') && ACT_KEY.test(p + '_' + id) ? p + '_' + id : '');
 export function buildFeed(rows, hidden = new Set()) {
   const ev = [], users = {}, cat = {}, likes = {}, people = [];
   for (const row of rows) {
@@ -758,11 +758,11 @@ export function buildFeed(rows, hidden = new Set()) {
       if (!t) continue;
       if (t === 'log') logged.add(a.id);
       const l = obj(lib[a.id]) || {};
-      mine.push({ t, id: a.id, ts: a.ts, r: t === 'log' ? nota(a.r || l.r) : 0, d: t === 'log' && DAY_RE.test(str(l.d)) ? l.d : '', ...(t === 'log' ? { k: notaKey(a.id, l) } : {}) });
+      mine.push({ t, id: a.id, ts: a.ts, r: t === 'log' ? nota(a.r || l.r) : 0, d: t === 'log' && DAY_RE.test(str(l.d)) ? l.d : '', k: actKey(t === 'fav' ? 'f' : 'n', a.id, l) });
     }
     for (const [id, l] of Object.entries(lib)) {
       if (!okId(id) || !obj(l) || l.s !== 'done' || !DAY_RE.test(str(l.d)) || logged.has(id) || revDays.has(id + '|' + l.d)) continue;
-      mine.push({ t: 'log', id, ts: Date.parse(l.d + 'T12:00:00Z'), r: nota(l.r), d: l.d, k: notaKey(id, l) });
+      mine.push({ t: 'log', id, ts: Date.parse(l.d + 'T12:00:00Z'), r: nota(l.r), d: l.d, k: actKey('n', id, l) });
     }
     const pf = obj(d.pf) || {}, av = str(pf.av);
     users[h] = { n: row.display_name || row.username, h: row.username, av: AVATAR_RE.test(av) ? avTag(av) : GIF_RE.test(av) ? av : '' };
@@ -777,7 +777,7 @@ export function buildFeed(rows, hidden = new Set()) {
   }
   ev.sort((a, b) => b.ts - a.ts);
   const out = ev.slice(0, FEED_MAX);
-  for (const e of out) if (e.t === 'review') e.n = likes['@' + e.u + ':' + e.k] || 0;
+  for (const e of out) if (e.k) e.n = likes['@' + e.u + ':' + e.k] || 0;
   /* perfis para sugerir: os mais ativos e com estante maior, mesmo sem atividade recente */
   const pp = people.sort((a, b) => b.a - a.a || b.o - a.o).slice(0, PEOPLE_MAX);
   const used = new Set([...out.map(e => e.u), ...pp.map(x => x.u)]), ids = new Set(out.map(e => e.id));
@@ -795,18 +795,18 @@ routes['GET /api/feed'] = async (req) => {
 const avOf = data => { let av = ''; try { av = str((obj(obj(JSON.parse(data)) && JSON.parse(data).pf) || {}).av); } catch { av = ''; } return AVATAR_RE.test(av) ? avTag(av) : GIF_RE.test(av) ? av : ''; };
 async function findReview(handle, key) {
   const u = await db.userByHandle(cleanHandle(handle));
-  const nk = NOTA_KEY.exec(str(key));
+  const nk = ACT_KEY.exec(str(key));
   if (!u || !(nk || /^me\d{6,14}$|^me-?\d{1,12}$/.test(str(key)))) return null;
   const s = await db.getState(u.id);
   let d = null; try { d = obj(JSON.parse(s.data)); } catch { d = null; }
   if (!d) return null;
   if (nk) {
-    const id = nk[1], lib = obj(d.lib) || {}, l = Object.hasOwn(lib, id) ? obj(lib[id]) : null;
-    if (!notaKey(id, l)) return null;
+    const fav = nk[1] === 'f', id = nk[2], lib = obj(d.lib) || {}, l = Object.hasOwn(lib, id) ? obj(lib[id]) : null;
+    if (!actKey(nk[1], id, l)) return null;
     const c = (Array.isArray(d.cat) ? d.cat : []).find(x => obj(x) && x.id === id);
-    const a = (Array.isArray(d.act) ? d.act : []).find(x => obj(x) && x.u === 'me' && x.id === id && !x.x && typeof x.ts === 'number' && (LOG_VERBS.has(x.t) || x.t === 'avaliou'));
-    const day = DAY_RE.test(str(l.d)) ? l.d : '';
-    return { u, review: { id, x: '', r: nota(l.r), d: day, e: 0, ts: a ? a.ts : day ? Date.parse(day + 'T12:00:00Z') : 0, f: l.f ? 1 : 0 },
+    const a = (Array.isArray(d.act) ? d.act : []).find(x => obj(x) && x.u === 'me' && x.id === id && !x.x && typeof x.ts === 'number' && (fav ? x.t === 'favoritou' : LOG_VERBS.has(x.t) || x.t === 'avaliou'));
+    const day = !fav && DAY_RE.test(str(l.d)) ? l.d : '';
+    return { u, review: { id, x: '', r: fav ? 0 : nota(l.r), d: day, e: 0, ts: a ? a.ts : day ? Date.parse(day + 'T12:00:00Z') : 0, f: l.f ? 1 : 0 },
       cat: c ? { id: c.id, t: c.t, y: c.y, p: c.p, h: c.h, b: c.b, g: c.g } : null, av: avOf(s.data) };
   }
   for (const [id, list] of Object.entries(obj(d.rev) || {})) {

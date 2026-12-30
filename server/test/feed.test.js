@@ -130,7 +130,7 @@ test('nota sem resenha também abre e recebe comentários', async () => {
   const dono = (await call('POST', '/api/signup', { username: 'so.nota', email: 'sonota@ex.com', password: '12345678' })).body.token;
   const leitor = (await call('POST', '/api/signup', { username: 'leitor2', email: 'leitor2@ex.com', password: '12345678' })).body.token;
   const ts = Date.UTC(2026, 11, 22);
-  await call('PUT', '/api/state', { data: { lib: { dune: { s: 'done', r: 4, d: '2026-12-01' }, zelda: { s: 'want', r: 0 } }, act: [{ u: 'me', t: 'assistiu', id: 'dune', r: 4, ts }] } }, dono);
+  await call('PUT', '/api/state', { data: { lib: { dune: { s: 'done', r: 4, d: '2026-12-01' }, zelda: { s: 'want', r: 0 }, hp: { s: 'want', f: 1 } }, act: [{ u: 'me', t: 'favoritou', id: 'hp', ts: ts - 5 }, { u: 'me', t: 'favoritou', id: 'zelda', ts: ts - 9 }, { u: 'me', t: 'assistiu', id: 'dune', r: 4, ts }] } }, dono);
   _clearFeedCache();
   const log = async () => (await call('GET', '/api/feed')).body.events.find(e => e.u === 'so.nota' && e.t === 'log');
   assert.equal((await log()).k, 'n_dune');
@@ -143,6 +143,15 @@ test('nota sem resenha também abre e recebe comentários', async () => {
   assert.equal((await call('POST', '/api/comments', { u: 'so.nota', k: 'n_dune', t: 'Também amei!' }, leitor)).status, 201);
   assert.equal((await log()).c, 1);
   assert.deepEqual((await call('GET', '/api/review?u=so.nota&k=n_dune')).body.comments.map(c => c.x), ['Também amei!']);
+  // favoritos também abrem, com curtidas e comentários; o que deixou de ser favorito não abre
+  assert.equal((await call('GET', '/api/review?u=so.nota&k=f_zelda')).status, 404);
+  assert.equal((await call('POST', '/api/comments', { u: 'so.nota', k: 'f_hp', t: 'Esse é ótimo.' }, leitor)).status, 201);
+  await call('PUT', '/api/state', { data: { lib: {}, lk: { '@so.nota:f_hp': 1, '@so.nota:n_dune': 1 } } }, leitor);
+  _clearFeedCache();
+  const favs = (await call('GET', '/api/feed')).body.events.filter(e => e.u === 'so.nota' && e.t === 'fav');
+  assert.deepEqual(favs.map(e => [e.id, e.k, e.n || 0, e.c || 0]), [['hp', 'f_hp', 1, 1], ['zelda', '', 0, 0]]);
+  assert.equal((await call('GET', '/api/review?u=so.nota&k=f_hp')).body.review.likes, 1);
+  assert.equal((await log()).n, 1);
   const nt = await call('GET', '/api/notifications', null, dono);
-  assert.equal(nt.body.items[0].data.rk, 'n_dune');
+  assert.deepEqual(nt.body.items.map(x => x.data.rk).sort(), ['f_hp', 'n_dune']);
 });
