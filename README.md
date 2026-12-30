@@ -41,6 +41,7 @@ O que ele faz:
 - Busca de pessoas pelo nome ou pelo @, e perfil público em `#u-@usuario` (sem e-mail nem coleções privadas). A senha é guardada com hash scrypt e sal próprio, nunca em texto.
 - Sessão por token, válida por 30 dias. O token fica no navegador, e o servidor guarda só o hash dele.
 - A estante, o perfil e a biografia ficam no servidor, então dá para entrar de qualquer aparelho. O site salva no navegador na hora e envia ao servidor logo depois.
+- Redes sociais e um link na bio (Instagram, X, TikTok, YouTube, Twitch e Letterboxd). A pessoa digita o usuário ou cola o link do perfil, sem login na outra rede. O link livre só aceita endereços `http` e `https`. Ícones do [Simple Icons](https://simpleicons.org/) (CC0).
 - Troca de senha (os outros aparelhos saem da conta).
 - Limite de tentativas de login e de cadastro.
 - Sugestões para o site (`#sugestoes`): quem tem conta envia, e toda a equipe de moderação lê na aba **Sugestões** da Moderação. Cada sugestão é apagada sozinha 15 dias depois do envio (`SUG_DAYS` em `server/server.js`).
