@@ -729,6 +729,10 @@ async function getFeed() {
   return feedCache;
 }
 const avTag = av => crypto.createHash('sha1').update(av).digest('base64url').slice(0, 10);
+// o recorte de um GIF fica no fim do endereço (#c=esquerda-topo-largura-altura); o site aplica na hora de mostrar
+const avCut = av => { const i = av.lastIndexOf('#c='); return i < 0 ? [av, ''] : [av.slice(0, i), /^#c=\d{1,5}(-\d{1,5}){3}$/.test(av.slice(i)) ? av.slice(i) : '']; };
+// foto de perfil para as listas: link do GIF, ou só uma etiqueta quando a foto está guardada no banco
+const avPub = av => { const [u, c] = avCut(av); return AVATAR_RE.test(u) ? avTag(u) + c : GIF_RE.test(u) ? u + c : ''; };
 const PEOPLE_MAX = 40;
 /* nota de 0 a 5, de meia em meia estrela */
 const nota = v => Math.max(0, Math.min(5, Math.round((Number(v) || 0) * 2) / 2));
@@ -772,7 +776,7 @@ export function buildFeed(rows, hidden = new Set()) {
       mine.push({ t: 'log', id, ts: Date.parse(l.d + 'T12:00:00Z'), r: nota(l.r), d: l.d, k: actKey('n', id, l) });
     }
     const pf = obj(d.pf) || {}, av = str(pf.av);
-    users[h] = { n: row.display_name || row.username, h: row.username, av: AVATAR_RE.test(av) ? avTag(av) : GIF_RE.test(av) ? av : '' };
+    users[h] = { n: row.display_name || row.username, h: row.username, av: avPub(av) };
     people.push({ u: h, a: mine.length, o: Object.keys(lib).length });
     if (!mine.length) continue;
     mine.sort((a, b) => b.ts - a.ts);
@@ -799,7 +803,7 @@ routes['GET /api/feed'] = async (req) => {
 };
 
 // ---------- uma avaliação aberta, com comentários ----------
-const avOf = data => { let av = ''; try { av = str((obj(obj(JSON.parse(data)) && JSON.parse(data).pf) || {}).av); } catch { av = ''; } return AVATAR_RE.test(av) ? avTag(av) : GIF_RE.test(av) ? av : ''; };
+const avOf = data => { let av = ''; try { av = str((obj(obj(JSON.parse(data)) && JSON.parse(data).pf) || {}).av); } catch { av = ''; } return avPub(av); };
 async function findReview(handle, key) {
   const u = await db.userByHandle(cleanHandle(handle));
   const nk = ACT_KEY.exec(str(key));
@@ -1112,7 +1116,7 @@ async function serveAvatar(req, res, url) {
   const u = await db.userByHandle(cleanHandle(url.searchParams.get('u')));
   const s = u && await db.getState(u.id);
   let av = ''; try { av = str((obj(JSON.parse(s.data).pf) || {}).av); } catch { av = ''; }
-  const m = AVATAR_RE.exec(av);
+  const m = AVATAR_RE.exec(avCut(av)[0]);
   if (!m) return send(res, 404, { error: 'Sem foto.' });
   const buf = Buffer.from(m[2], 'base64');
   res.writeHead(200, { 'Content-Type': 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]), 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
