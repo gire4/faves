@@ -77,7 +77,8 @@ test('conta antiga com o mesmo e-mail é ligada ao Google', async () => {
   const g = await call('POST', '/api/google', { credential: idToken({ sub: 'g-2', email: 'VELHA@ex.com' }) });
   assert.equal(g.status, 200);
   assert.equal(g.body.user.username, 'velha');
-  assert.equal(g.body.user.hasPassword, true);
+  // o e-mail nunca tinha sido confirmado: a senha antiga deixa de valer (ver lancamento.test.js)
+  assert.equal(g.body.user.hasPassword, false);
   assert.equal(g.body.user.google, true);
   // outra conta do Google com o mesmo e-mail não toma a conta
   assert.equal((await call('POST', '/api/google', { credential: idToken({ sub: 'g-3', email: 'velha@ex.com' }) })).status, 409);
