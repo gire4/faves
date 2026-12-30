@@ -38,6 +38,7 @@ import { promisify } from 'node:util';
 import { openStore } from './store.js';
 import { makeTmdb } from './tmdb.js';
 import { makeGames, GENEROS } from './games.js';
+import { makeGifs, GIF_RE } from './gifs.js';
 import { makeBooks, GENEROS_LIVRO } from './books.js';
 import { isPt, makeTranslator } from './pt.js';
 import { makeMusic, GENEROS_MUSICA } from './music.js';
@@ -232,6 +233,7 @@ async function musicCall(req, fn) {
   try { return [200, await fn()]; }
   catch (e) { if (e instanceof HttpError) throw e; console.error('Música:', e.message); throw new HttpError(502, 'A base de músicas não respondeu agora. Tente de novo.'); }
 }
+const GIFS = makeGifs();
 async function gamesCall(req, fn) {
   if (!GAMES.on) throw new HttpError(503, 'A busca de jogos ainda não está configurada no servidor.');
   if (limited('games:' + ip(req), 120, 60e3)) throw new HttpError(429, 'Muitas buscas seguidas. Espere um pouco.');
@@ -484,6 +486,12 @@ const routes = {
     if (!/^(sp|it):[ta]:[A-Za-z0-9]{1,30}$/.test(id)) throw new HttpError(400, 'Música inválida.');
     return musicCall(req, async () => { const m = await MUSIC.item(id); if (!m) throw new HttpError(404, 'Música não encontrada.'); return m; });
   },
+  'GET /api/gif': async (req, a, url) => {
+    if (limited('gif:' + ip(req), 40, 60e3)) throw new HttpError(429, 'Muitos links seguidos. Espere um pouco.');
+    let u; try { u = await GIFS.resolve(str(url.searchParams.get('u'))); } catch (e) { console.error('GIF:', e.message); throw new HttpError(502, 'O site do GIF não respondeu agora. Tente de novo.'); }
+    if (!u) throw new HttpError(404, 'Não achamos um GIF nesse link. Confira se ele abre a página de um GIF do Tenor ou do Giphy.');
+    return [200, { u }];
+  },
   'GET /api/games/item': async (req, a, url) => {
     const id = str(url.searchParams.get('id'));
     if (!/^(igdb|rawg):\d{1,10}$/.test(id)) throw new HttpError(400, 'Jogo inválido.');
@@ -713,7 +721,6 @@ const routes = {
 // Curtidas vêm do campo lk de cada estante, com chaves "@usuario:chave-da-resenha".
 const FEED_USERS = 400, FEED_MAX = 300, FEED_TTL = 30000;
 const AVATAR_RE = /^data:image\/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=]+)$/;
-const GIF_RE = /^https:\/\/(media\d?\.giphy\.com|i\.giphy\.com|media\.tenor\.com|c\.tenor\.com)\/[^\s'"()<>\\]+$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOG_VERBS = new Set(['assistiu', 'concluiu']);
 let feedCache = null, feedLikes = {};
@@ -1111,7 +1118,7 @@ async function serveAvatar(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]), 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
-const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/games/item', 'GET /api/books/list', 'GET /api/books/item', 'GET /api/books/titles', 'GET /api/synopsis', 'POST /api/anime/titles', 'GET /api/anime/search', 'GET /api/music/list', 'GET /api/music/item', 'GET /api/catalog']);
+const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/gif', 'GET /api/games/item', 'GET /api/books/list', 'GET /api/books/item', 'GET /api/books/titles', 'GET /api/synopsis', 'POST /api/anime/titles', 'GET /api/anime/search', 'GET /api/music/list', 'GET /api/music/item', 'GET /api/catalog']);
 
 // ---------- arquivos do site ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp' };
