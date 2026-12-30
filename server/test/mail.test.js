@@ -9,6 +9,8 @@ await ready;
 
 let base;
 const sent = [];
+// o e-mail de recuperação sai depois da resposta: espera chegar o próximo
+const waitMail = async n => { for (let i = 0; i < 100 && sent.length < n; i++) await new Promise(r => setTimeout(r, 20)); };
 before(() => new Promise(r => server.listen(0, () => { base = `http://127.0.0.1:${server.address().port}`; r(); })));
 after(async () => { await new Promise(r => server.close(r)); await getDb().close(); });
 const call = async (method, path, body, token) => {
@@ -60,6 +62,7 @@ test('esqueci a senha: link por e-mail troca a senha uma vez só e tira todos os
   // site de outro domínio não vira link
   assert.equal((await call('POST', '/api/password/forgot', { login: 'rec.bia', site: 'https://malicioso.example/' })).status, 400);
   assert.deepEqual((await call('POST', '/api/password/forgot', { login: '@rec.bia', site: base + '/faves/' })).body, { ok: true });
+  await waitMail(n0 + 1);
   const m = sent.at(-1);
   assert.equal(m.to, 'bia@ex.com');
   assert.match(m.text, new RegExp(`^[\\s\\S]*${base.replace(/[.]/g, '\\.')}/faves/#redefinir-[0-9a-f]{64}`));
@@ -79,9 +82,12 @@ test('esqueci a senha: link por e-mail troca a senha uma vez só e tira todos os
 test('pedido novo invalida o link anterior; troca de e-mail invalida o link', async () => {
   fakeMail();
   const s = (await call('POST', '/api/signup', { username: 'rec.caio', email: 'caio@ex.com', password: '12345678' })).body;
+  const n0 = sent.length;
   await call('POST', '/api/password/forgot', { login: 'caio@ex.com', site: base + '/' });
+  await waitMail(n0 + 1);
   const t1 = linkOf(sent.at(-1), 'redefinir');
   await call('POST', '/api/password/forgot', { login: 'rec.caio', site: base + '/' });
+  await waitMail(n0 + 2);
   const t2 = linkOf(sent.at(-1), 'redefinir');
   assert.equal((await call('POST', '/api/password/reset', { token: t1, password: 'abcdefgh' })).status, 400);
   await call('PUT', '/api/email', { email: 'caio2@ex.com', password: '12345678' }, s.token);
@@ -114,11 +120,10 @@ test('verificação do e-mail: enviar, confirmar e trocar o e-mail volta a não 
   assert.equal((await call('GET', '/api/export', null, s.token)).body.conta.emailVerificado, false);
 });
 
-test('falha no envio vira erro claro, sem quebrar a conta', async () => {
+test('falha no envio não revela que a conta existe nem quebra a conta', async () => {
   _testMail({ on: true, src: 'fake', send: async () => { throw new Error('Brevo 401'); } });
   await call('POST', '/api/signup', { username: 'rec.eva', email: 'eva@ex.com', password: '12345678' });
   const r = await call('POST', '/api/password/forgot', { login: 'rec.eva', site: base + '/' });
-  assert.equal(r.status, 502);
-  assert.match(r.body.error, /Não foi possível enviar/);
+  assert.equal(r.status, 200); // igual à resposta de uma conta que não existe
   assert.equal((await call('POST', '/api/login', { login: 'rec.eva', password: '12345678' })).status, 200);
 });

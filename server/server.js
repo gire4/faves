@@ -150,6 +150,15 @@ setInterval(() => { const now = Date.now(); for (const [k, h] of hits) if (h.res
 
 // ---------- validação ----------
 const USER_RE = /^[a-z0-9._]{3,20}$/i;
+// @ que ninguém pode registrar: enganariam os outros se passando pela equipe, ou são nomes internos do JavaScript
+const RESERVED = new Set(['admin', 'administrador', 'administracao', 'moderacao', 'moderador', 'moderadora', 'suporte', 'support', 'support.faves', 'support.faves.app', 'faves', 'faves.app', 'favesapp', 'equipe.faves', 'suporte.faves', 'oficial', 'root', 'system', 'sistema']);
+const reserved = h => RESERVED.has(h) || h in {};
+const STATE_MAX = 5 * 1024 * 1024; // a estante inteira, com as fotos
+function stateText(v) {
+  const t = JSON.stringify(v);
+  if (t.length > STATE_MAX) throw new HttpError(413, 'Sua estante ficou grande demais para salvar. Diminua as imagens do perfil.');
+  return t;
+}
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const hasPassword = u => String(u.pass).startsWith('scrypt$');
 const publicUser = u => ({ username: u.username, displayName: u.display_name || u.username, email: u.email, bio: u.bio, hasPassword: hasPassword(u), google: !!u.google_sub, emailVerified: Number(u.email_verified) === 1 });
@@ -164,19 +173,39 @@ function checkName(v) {
 }
 const cleanHandle = v => str(v).trim().replace(/^@/, '').toLowerCase();
 const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
-// parte pública da estante: nada de e-mail, moedas, coleções privadas ou envios
+// ---------- o que sai das estantes para outras pessoas ----------
+// A estante é enviada pelo navegador de cada um, então pode conter qualquer coisa. Só passa daqui o que
+// tem o formato esperado: um código escondido num id ou numa chave rodaria no navegador de quem visita.
+const okId = v => typeof v === 'string' && /^[\w:.-]{1,80}$/.test(v) && !(v in {});
+const REV_KEY = /^me-?\d{1,14}$/;
+// capas só de serviços de imagem conhecidos: de outro site, o dono dele veria o IP de quem abre a página
+const COVER_HOST = /(^|\.)(tmdb\.org|anilist\.co|igdb\.com|rawg\.io|openlibrary\.org|scdn\.co|spotifycdn\.com|mzstatic\.com|wikimedia\.org)$/;
+function okPoster(v) {
+  if (typeof v !== 'string' || v.length > 600 || /[\s'"()<>\\]/.test(v)) return '';
+  if (!/^https:/.test(v)) return /^[a-z][a-z0-9+.-]*:|^\/\//i.test(v) ? '' : v; // caminho curto do TMDB ou da Wikimedia
+  try { const u = new URL(v); return u.protocol === 'https:' && !u.port && !u.username && COVER_HOST.test(u.hostname) ? v : ''; } catch { return ''; }
+}
+const pubCat = x => ({ id: x.id, t: str(x.t).slice(0, 300), y: String(x.y ?? '').slice(0, 10), p: okPoster(x.p), h: str(x.h).slice(0, 200), b: str(x.b).slice(0, 300), g: (Array.isArray(x.g) ? x.g : []).filter(g => typeof g === 'string').slice(0, 6).map(g => g.slice(0, 40)) });
+const PF_KEYS = ['fr', 'bn', 'bc', 'av', 'bi', 'ch', 'mu', 'so', 'ln', 'cc', 'top', 'col', 'pc'];
+const SECS = ['fav', 'top', 'doing', 'cols', 'act'];
+// parte pública da estante: nada de e-mail, moedas, anotações, coleções privadas, envios ou seções que a pessoa desligou
 function publicProfile(u, data) {
-  const d = obj(data) || {};
-  const lib = obj(d.lib) || {};
-  const cols = (Array.isArray(d.cols) ? d.cols : []).filter(c => obj(c) && c.o === 'me' && c.p === 'pub').slice(0, 100)
-    .map(c => ({ id: str(c.id).slice(0, 40), n: str(c.n).slice(0, 80), d: str(c.d).slice(0, 300), it: (Array.isArray(c.it) ? c.it : []).map(String).slice(0, 500) }));
-  const top = obj(obj(d.pf) && d.pf.top) || {};
-  const topIds = Object.values(top).flatMap(v => (Array.isArray(v) ? v.slice(0, 5) : [])).map(String);
-  const ids = new Set([...Object.keys(lib), ...cols.flatMap(c => c.it), ...topIds]);
-  const cat = (Array.isArray(d.cat) ? d.cat : []).filter(x => obj(x) && ids.has(x.id)).slice(0, 2000)
-    .map(x => ({ id: x.id, t: x.t, y: x.y, p: x.p, h: x.h, b: x.b, g: x.g, d: x.d }));
+  const d = obj(data) || {}, raw = obj(d.lib) || {}, lib = {};
+  const hid = SECS.filter(k => Array.isArray(d.hid) && d.hid.includes(k)), off = k => hid.includes(k);
+  for (const [id, l] of Object.entries(raw)) {
+    if (!okId(id) || !obj(l) || (l.s === 'doing' && off('doing'))) continue;
+    lib[id] = { s: str(l.s).slice(0, 10), r: nota(l.r), f: l.f && !off('fav') ? 1 : 0, ...(DAY_RE.test(str(l.d)) ? { d: l.d } : {}) };
+  }
+  const cols = (off('cols') || !Array.isArray(d.cols) ? [] : d.cols).filter(c => obj(c) && c.o === 'me' && c.p === 'pub').slice(0, 100)
+    .map(c => ({ id: str(c.id).slice(0, 40), n: str(c.n).slice(0, 80), d: str(c.d).slice(0, 300), it: (Array.isArray(c.it) ? c.it : []).filter(okId).slice(0, 500) }));
+  const pf = Object.fromEntries(PF_KEYS.filter(k => obj(d.pf) && d.pf[k] !== undefined && !(k === 'top' && off('top'))).map(k => [k, d.pf[k]]));
+  const topIds = Object.values(obj(pf.top) || {}).flatMap(v => (Array.isArray(v) ? v.slice(0, 5) : [])).map(String);
+  const img = obj(obj(pf.pc) && pf.pc.img);
+  const ids = new Set([...Object.keys(lib), ...cols.flatMap(c => c.it), ...topIds, ...(img && img.t === 'cv' ? [img.id] : [])]);
+  const cat = (Array.isArray(d.cat) ? d.cat : []).filter(x => obj(x) && okId(x.id) && ids.has(x.id)).slice(0, 2000)
+    .map(x => ({ ...pubCat(x), d: str(x.d).slice(0, 3000) }));
   return { username: u.username, displayName: u.display_name || u.username, bio: u.bio,
-    lib, cols, cat, pf: obj(d.pf) || {}, following: Array.isArray(d.fol) ? d.fol.length : 0 };
+    lib, cols, cat, pf, hid, following: Array.isArray(d.fol) ? d.fol.length : 0 };
 }
 
 // ---------- HTTP ----------
@@ -268,7 +297,8 @@ const RESET_MS = 36e5, VERIFY_MS = 864e5;
 // endereço do site para os links: o que o site informou (se for de um domínio permitido) ou SITE_URL
 function siteBase(req, v) {
   const tryUrl = x => { try { const u = new URL(String(x || '')); return /^https?:$/.test(u.protocol) ? u : null; } catch { return null; } };
-  const u = tryUrl(v), own = req.headers.host ? [`https://${req.headers.host}`, `http://${req.headers.host}`] : [];
+  // no Render, só vale o endereço que o próprio Render informa: o cabeçalho Host vem de quem chama
+  const host = process.env.RENDER_EXTERNAL_HOSTNAME, u = tryUrl(v), own = host ? [`https://${host}`] : req.headers.host ? [`https://${req.headers.host}`, `http://${req.headers.host}`] : [];
   if (u && (ALLOWED.includes(u.origin) || own.includes(u.origin))) return u.origin + u.pathname;
   const env = tryUrl(process.env.SITE_URL);
   if (env) return env.origin + env.pathname;
@@ -324,7 +354,7 @@ async function verifyGoogle(cred) {
 async function suggestHandle(email, name) {
   let base = fold(email.split('@')[0].split('+')[0] || name).replace(/[^a-z0-9._]/g, '').replace(/^[._]+|[._]+$/g, '').slice(0, 16);
   if (base.length < 3) base = (base + 'fave').slice(0, 16);
-  if (!(await db.handleTaken(base))) return base;
+  if (!reserved(base) && !(await db.handleTaken(base))) return base;
   for (let i = 0; i < 30; i++) { const h = base + (Math.floor(Math.random() * 9000) + 100); if (!(await db.handleTaken(h))) return h; }
   return '';
 }
@@ -382,7 +412,9 @@ const routes = {
     if (!EMAIL_RE.test(email) || email.length > 254) throw new HttpError(400, 'Digite um e-mail válido.');
     if (password.length < 8) throw new HttpError(400, 'A senha precisa ter pelo menos 8 caracteres.');
     if (password.length > 200) throw new HttpError(400, 'Senha longa demais.');
+    if (reserved(username)) throw new HttpError(409, 'Esse @ já está em uso. Escolha outro.');
     const displayName = b.displayName === undefined ? username : checkName(b.displayName);
+    const first = obj(b.state) ? stateText(b.state) : '';
     const pass = await hashPassword(password);
     let id;
     try {
@@ -394,9 +426,10 @@ const routes = {
       throw e;
     }
     let state = null;
-    if (b.state && typeof b.state === 'object') {
+    if (first) {
       const now = Date.now();
-      await db.putState(id, JSON.stringify(b.state), now);
+      await db.putState(id, first, now);
+      await screenReviews({ id, username_lc: username }, b.state, now);
       state = { data: b.state, updatedAt: now };
     }
     return [201, { token: await newSession(id, req), user: publicUser(await db.userById(id)), state }];
@@ -545,7 +578,9 @@ const routes = {
     if (b.username === undefined) return [200, { needUsername: true, suggestion: await suggestHandle(g.email, g.name), name: nameOk(g.name), email: g.email }];
     const username = cleanHandle(b.username);
     if (!USER_RE.test(username)) throw new HttpError(400, 'Usuário: 3 a 20 caracteres, só letras, números, ponto e underline.');
+    if (reserved(username)) throw new HttpError(409, 'Esse @ já está em uso. Escolha outro.');
     const displayName = b.displayName ? checkName(b.displayName) : (nameOk(g.name) || username);
+    const first = obj(b.state) ? stateText(b.state) : '';
     let id;
     try {
       if (await db.handleTaken(username)) throw new HttpError(409, 'Esse @ já está em uso. Escolha outro.');
@@ -558,9 +593,10 @@ const routes = {
       throw e;
     }
     let state = null;
-    if (b.state && typeof b.state === 'object' && !Array.isArray(b.state)) {
+    if (first) {
       const now = Date.now();
-      await db.putState(id, JSON.stringify(b.state), now);
+      await db.putState(id, first, now);
+      await screenReviews({ id, username_lc: username }, b.state, now);
       state = { data: b.state, updatedAt: now };
     }
     return [201, { token: await newSession(id, req), user: publicUser(await db.userById(id)), state }];
@@ -585,8 +621,10 @@ const routes = {
   },
 
   'PUT /api/state': async (req, a) => {
+    if (limited('state:' + a.user.id, 120, 6e4)) throw new HttpError(429, 'Muitas mudanças seguidas. Aguarde um pouco.');
     const b = await readJson(req);
     if (!b.data || typeof b.data !== 'object' || Array.isArray(b.data)) throw new HttpError(400, 'Estado inválido.');
+    const text = stateText(b.data);
     // base: versão que o aparelho tinha. Se outro aparelho salvou depois, devolve a versão nova para o site juntar as duas.
     const cur = b.base === undefined ? null : await db.stateAt(a.user.id);
     if (cur && Number(cur.updated_at) > (Number(b.base) || 0)) {
@@ -594,7 +632,7 @@ const routes = {
       return [200, { conflict: true, state: { data: JSON.parse(s.data), updatedAt: s.updated_at } }];
     }
     const now = Math.max(Date.now(), cur ? Number(cur.updated_at) + 1 : 0);
-    await db.putState(a.user.id, JSON.stringify(b.data), now);
+    await db.putState(a.user.id, text, now);
     const held = await screenReviews(a.user, b.data, now);
     return [200, { updatedAt: now, held }];
   },
@@ -610,7 +648,7 @@ const routes = {
     if (limited('handle:' + ip(req), 120, 6e4)) throw new HttpError(429, 'Muitas consultas. Aguarde um pouco.');
     const h = cleanHandle(url.searchParams.get('u'));
     if (!USER_RE.test(h)) return [200, { handle: h, valid: false, available: false }];
-    return [200, { handle: h, valid: true, available: !(await db.handleTaken(h)) }];
+    return [200, { handle: h, valid: true, available: !reserved(h) && !(await db.handleTaken(h)) }];
   },
 
   'GET /api/search': async (req, a, url) => {
@@ -639,6 +677,7 @@ const routes = {
     if (next.length < 8) throw new HttpError(400, 'A nova senha precisa ter pelo menos 8 caracteres.');
     if (next.length > 200) throw new HttpError(400, 'Senha longa demais.');
     await db.setPass(await hashPassword(next), a.user.id);
+    await db.delTokens(a.user.id, 'reset'); // um link de recuperação pedido antes deixa de valer
     await db.delOtherSessions(a.user.id, a.tokenHash); // sai dos outros aparelhos
     return [204];
   },
@@ -684,10 +723,9 @@ const routes = {
     const base = siteBase(req, b.site);
     const user = await db.userByLogin(login);
     if (user) {
-      const t = await mailToken(user, 'reset');
-      const m = resetMail(user.username, `${base}#redefinir-${t}`);
-      try { await MAIL.send({ to: user.email, ...m }); }
-      catch (e) { console.error('E-mail de recuperação:', e.message); throw new HttpError(502, 'Não foi possível enviar o e-mail agora. Tente de novo em alguns minutos.'); }
+      // o envio segue sem segurar a resposta: a demora ou um erro mostrariam que a conta existe
+      mailToken(user, 'reset').then(t => MAIL.send({ to: user.email, ...resetMail(user.username, `${base}#redefinir-${t}`) }))
+        .catch(e => console.error('E-mail de recuperação:', hideUrls(e.message)));
     }
     return [200, { ok: true }];
   },
@@ -699,6 +737,8 @@ const routes = {
     if (next.length > 200) throw new HttpError(400, 'Senha longa demais.');
     const user = await useToken(b.token, 'reset');
     await db.setPass(await hashPassword(next), user.id);
+    // e-mail nunca confirmado: outra pessoa pode ter criado a conta com ele e ligado o próprio Google
+    if (!Number(user.email_verified) && user.google_sub) await db.setGoogle(user.id, null);
     await db.delTokens(user.id, 'reset');
     await db.delOtherSessions(user.id, ''); // sai de todos os aparelhos
     await db.setVerified(user.id, 1);       // quem abriu o link provou que o e-mail é seu
@@ -735,6 +775,8 @@ const routes = {
     const b = await readJson(req);
     if (cleanHandle(b.confirm) !== a.user.username_lc) throw new HttpError(400, 'Digite o seu @ para confirmar.');
     if (hasPassword(a.user) && !(await checkPassword(str(b.password).slice(0, 200), a.user.pass))) throw new HttpError(403, 'A senha está errada.');
+    // o @ de quem é dono do site dá todas as permissões: se ficasse livre, quem o pegasse viraria dono
+    if (owners().has(a.user.username_lc)) throw new HttpError(403, 'Esta conta é dona do site. Antes de excluir, tire o @ dela de MOD_OWNER no servidor.');
     // o @ volta a ficar livre: sem isto, quem o pegasse herdaria os comentários das avaliações antigas
     await db.delReviewsOf(a.user.username_lc);
     await db.delUser(a.user.id); // apaga junto as sessões, a estante e os comentários
@@ -807,8 +849,7 @@ export function buildFeed(rows, hidden = new Set()) {
     for (const k of Object.keys(lk)) { const m = /^@([a-z0-9._]{3,20}):(.{1,80})$/.exec(k); if (m && m[1] !== h) likes[k] = (likes[k] || 0) + 1; }
     const lib = obj(d.lib) || {}, rev = obj(d.rev) || {}, mine = [];
     const cats = new Map((Array.isArray(d.cat) ? d.cat : []).filter(x => obj(x) && typeof x.id === 'string').map(x => [x.id, x]));
-    const okId = id => typeof id === 'string' && id.length <= 80;
-    const revDays = new Set();
+    const revDays = new Set(), revKeys = new Set();
     for (const [id, list] of Object.entries(rev)) {
       if (!okId(id) || !Array.isArray(list)) continue;
       for (const r of list) {
@@ -816,8 +857,11 @@ export function buildFeed(rows, hidden = new Set()) {
         const k = str(r.k).slice(0, 80), m = /^me(\d{12,14})$/.exec(k);
         const ts = m ? Number(m[1]) : DAY_RE.test(str(r.d)) ? Date.parse(r.d + 'T12:00:00Z') : 0;
         if (!ts || hidden.has(h + ':' + k)) continue;
+        // chave repetida (só a primeira passa pela triagem) ou fora do formato: não entra sem conferir o texto
+        if (REV_KEY.test(k) ? revKeys.has(k) : screen(r.t).action !== 'ok') continue;
+        revKeys.add(k);
         if (DAY_RE.test(str(r.d))) revDays.add(id + '|' + r.d);
-        mine.push({ t: 'review', id, ts, r: nota(r.r), x: str(r.t).slice(0, 1500), k, d: DAY_RE.test(str(r.d)) ? r.d : '', e: r.e ? 1 : 0 });
+        mine.push({ t: 'review', id, ts, r: nota(r.r), x: str(r.t).slice(0, 1500), k: REV_KEY.test(k) ? k : '', d: DAY_RE.test(str(r.d)) ? r.d : '', e: r.e ? 1 : 0 });
       }
     }
     const logged = new Set();
@@ -841,7 +885,7 @@ export function buildFeed(rows, hidden = new Set()) {
     for (const e of mine.slice(0, 60)) {
       e.u = h; ev.push(e);
       const c = cats.get(e.id);
-      if (c && !cat[e.id]) cat[e.id] = { id: c.id, t: c.t, y: c.y, p: c.p, h: c.h, b: c.b, g: c.g };
+      if (c && !cat[e.id]) cat[e.id] = pubCat(c);
     }
   }
   ev.sort((a, b) => b.ts - a.ts);
@@ -876,17 +920,17 @@ async function findReview(handle, key) {
     const a = (Array.isArray(d.act) ? d.act : []).find(x => obj(x) && x.u === 'me' && x.id === id && !x.x && typeof x.ts === 'number' && (fav ? x.t === 'favoritou' : LOG_VERBS.has(x.t) || x.t === 'avaliou'));
     const day = !fav && DAY_RE.test(str(l.d)) ? l.d : '';
     return { u, review: { id, x: '', r: fav ? 0 : nota(l.r), d: day, e: 0, ts: a ? a.ts : day ? Date.parse(day + 'T12:00:00Z') : 0, f: l.f ? 1 : 0 },
-      cat: c ? { id: c.id, t: c.t, y: c.y, p: c.p, h: c.h, b: c.b, g: c.g } : null, av: avOf(s.data) };
+      cat: c && okId(c.id) ? pubCat(c) : null, av: avOf(s.data) };
   }
   for (const [id, list] of Object.entries(obj(d.rev) || {})) {
-    if (!Array.isArray(list)) continue;
+    if (!Array.isArray(list) || !okId(id)) continue;
     const r = list.find(x => obj(x) && x.u === 'me' && x.k === key && str(x.t).trim());
     if (!r) continue;
     const c = (Array.isArray(d.cat) ? d.cat : []).find(x => obj(x) && x.id === id);
     const l = obj(obj(d.lib) && d.lib[id]) || {};
     const m = /^me(\d{12,14})$/.exec(key);
     return { u, review: { id, x: str(r.t).slice(0, 5000), r: nota(r.r), d: DAY_RE.test(str(r.d)) ? r.d : '', e: r.e ? 1 : 0, ts: m ? Number(m[1]) : 0, f: l.f ? 1 : 0 },
-      cat: c ? { id: c.id, t: c.t, y: c.y, p: c.p, h: c.h, b: c.b, g: c.g } : null, av: avOf(s.data) };
+      cat: c && okId(c.id) ? pubCat(c) : null, av: avOf(s.data) };
   }
   return null;
 }
@@ -1180,7 +1224,8 @@ async function screenReviews(u, data, now) {
     for (const r of list) {
       if (!obj(r) || r.u !== 'me') continue;
       const k = str(r.k).slice(0, 40), t = str(r.t).trim();
-      if (!/^me-?\d{1,14}$/.test(k) || !t) continue;
+      // a mesma chave duas vezes: vale a primeira, que é a que aparece no site
+      if (!REV_KEY.test(k) || !t || seen.has(k)) continue;
       seen.add(k);
       const h = revHash(t), f = flags.get(k);
       if (f && f.hash === h) continue;
@@ -1244,6 +1289,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json;
 function serveStatic(req, res, pathname) {
   let rel;
   try { rel = decodeURIComponent(pathname); } catch { return send(res, 400, { error: 'Endereço inválido.' }); }
+  if (rel.includes('\0')) return send(res, 400, { error: 'Endereço inválido.' });
   if (rel.endsWith('/')) rel += 'index.html';
   const parts = rel.split('/').filter(Boolean);
   // nada de arquivos ocultos (.git, .env) nem do código do servidor
@@ -1254,7 +1300,7 @@ function serveStatic(req, res, pathname) {
     if (err || !st.isFile()) return send(res, 404, { error: 'Não encontrado.' });
     // ETag: quem já tem a versão atual recebe só um aviso, sem baixar o arquivo de novo
     const tag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
-    const head = { ETag: tag, 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Cache-Control': 'no-cache' };
+    const head = { ETag: tag, 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Strict-Transport-Security': 'max-age=31536000', 'Content-Security-Policy': "frame-ancestors 'self'", 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-cache' };
     if (String(req.headers['if-none-match'] || '').split(',').some(x => x.trim() === tag)) { res.writeHead(304, head); return res.end(); }
     res.writeHead(200, { ...head, 'Content-Type': TYPES[path.extname(file)], 'Content-Length': st.size });
     if (req.method === 'HEAD') return res.end();
@@ -1272,7 +1318,7 @@ export const server = http.createServer(async (req, res) => {
   }
   cors(req, res);
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-  if (pathname === '/api/health') return send(res, 200, { ok: !!db, banco: db ? db.kind : 'sem conexão', erro: dbError, temDatabaseUrl: !!process.env.DATABASE_URL, node: process.version });
+  if (pathname === '/api/health') return send(res, 200, { ok: !!db, banco: db ? db.kind : 'sem conexão', erro: dbError ? 'O banco não respondeu. Veja o motivo nos logs do servidor.' : null });
   if (!db) return send(res, 503, { error: 'O servidor está sem conexão com o banco de dados. Tente de novo em instantes.' });
   if (pathname === '/api/avatar' && (req.method === 'GET' || req.method === 'HEAD')) {
     try { return await serveAvatar(req, res, url); } catch (e) { console.error(hideUrls(e && e.stack || e)); return send(res, 500, { error: 'Erro no servidor.' }); }

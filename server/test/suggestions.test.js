@@ -25,8 +25,8 @@ const signup = async u => TOK[u] || (TOK[u] = (await call('POST', '/api/signup',
 const list = async t => (await call('GET', '/api/mod/suggestions', null, t)).body.suggestions;
 
 test('sugestões: qualquer conta envia e só a moderação lê, marca e apaga', async () => {
-  const dona = await signup('dona'), mod = await signup('moderadora'), ana = await signup('ana');
-  await call('POST', '/api/mod/team', { username: 'moderadora', confirm: 'moderadora', perms: ['catalog'], add: 1 }, dona);
+  const dona = await signup('dona'), mod = await signup('mod.lia'), ana = await signup('ana');
+  await call('POST', '/api/mod/team', { username: 'mod.lia', confirm: 'mod.lia', perms: ['catalog'], add: 1 }, dona);
 
   assert.equal((await call('POST', '/api/suggestions', { t: 'Uma ideia bem legal' })).status, 401);
   assert.equal((await call('POST', '/api/suggestions', { t: 'curta' }, ana)).status, 400);
