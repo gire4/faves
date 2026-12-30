@@ -1174,4 +1174,6 @@ export const server = http.createServer(async (req, res) => {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   server.listen(PORT, () => console.log(`Faves rodando em http://localhost:${PORT}`));
+  // deixa prontas as listas de livros mais abertas (Top 5 e página inicial), que são lentas na Open Library
+  (async () => { for (const o of [{ per: 40 }, { sort: 'trend', per: 20 }, { kind: 'hq', per: 40 }]) await BOOKS.list(o).catch(() => {}); })();
 }

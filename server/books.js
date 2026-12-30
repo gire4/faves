@@ -69,25 +69,34 @@ function genres(subjects) {
   return (g.length > 1 ? g.filter(x => x !== 'Ficção') : g).slice(0, 3);
 }
 
-export function makeBooks({ fetchFn = fetch, olBase = 'https://openlibrary.org' } = {}) {
+export function makeBooks({ fetchFn = fetch, olBase = 'https://openlibrary.org', ptWait = 2500 } = {}) {
   const base = olBase.replace(/\/$/, '');
-  const cache = new Map(), TTL = 30 * 60e3, MAX = 800;
+  const cache = new Map(), busy = new Map(), TTL = 30 * 60e3, OLD = 24 * 3600e3, MAX = 800;
   const cached = async (key, fn) => {
-    const hit = cache.get(key);
-    if (hit && Date.now() - hit.t < TTL) return hit.v;
-    const v = await fn();
-    if (cache.size >= MAX) cache.delete(cache.keys().next().value);
-    cache.set(key, { t: Date.now(), v });
-    return v;
+    const hit = cache.get(key), age = hit ? Date.now() - hit.t : Infinity;
+    if (age < TTL) return hit.v;
+    // pedidos iguais ao mesmo tempo esperam a mesma resposta
+    let p = busy.get(key);
+    if (!p) {
+      p = fn().then(v => {
+        if (cache.size >= MAX) cache.delete(cache.keys().next().value);
+        cache.set(key, { t: Date.now(), v });
+        return v;
+      }).finally(() => busy.delete(key));
+      busy.set(key, p);
+    }
+    // resposta vencida há pouco tempo: devolve na hora e atualiza por trás
+    if (age < OLD) { p.catch(() => {}); return hit.v; }
+    return p;
   };
-  async function get(path) {
+  async function get(path, tries = 3) {
     return cached(path, async () => {
       let r, err;
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < tries; i++) {
         try { r = await fetchFn(base + path, { headers: { Accept: 'application/json', 'User-Agent': 'Faves (catalogo de livros)' }, signal: AbortSignal.timeout(12000) }); err = null; }
         catch (e) { err = e; r = null; }
         if (r && r.status !== 429 && r.status < 500) break;
-        await new Promise(ok => setTimeout(ok, 700 * (i + 1)));
+        if (i < tries - 1) await new Promise(ok => setTimeout(ok, 700 * (i + 1)));
       }
       if (!r) throw err || new Error('Open Library sem resposta');
       if (r.status === 404) return null;
@@ -135,13 +144,14 @@ export function makeBooks({ fetchFn = fetch, olBase = 'https://openlibrary.org' 
     if (hq) p.set('q', [...w, ...HQS].join(' '));
     // quadrinhos com busca: procura também entre as obras sem assunto cadastrado, onde está boa parte das edições brasileiras
     const p2 = new URLSearchParams(p); p2.set('q', w.join(' '));
-    const [j, j2] = await Promise.all([get('/search.json?' + p), hq && text ? get('/search.json?' + p2).catch(() => null) : null]);
+    const [j, j2] = await Promise.all([get('/search.json?' + p, 2), hq && text ? get('/search.json?' + p2).catch(() => null) : null]);
     const docs = [...((j && j.docs) || [])], tem = new Set(docs.map(d => d.key));
     ((j2 && j2.docs) || []).forEach(d => { if (!tem.has(d.key) && comicName(d)) docs.push(d); });
     const ok = docs.filter(d => d.key && d.title && !isManga(d.subject) && !/light novel|\(manga\)/i.test(d.title) && (hq ? isComic(d.subject) || comicName(d) : !isComic(d.subject) && !comicName(d)));
     const results = rank(ok.map(d => obj(d, kind)), s ? '' : text).slice(0, want);
     // sem busca, a lista já é pesada para a Open Library: os títulos em português vêm num segundo pedido, e sem eles fica o original
-    if (!text) { const pt = await titles(results.map(x => x.h)).catch(() => ({})); results.forEach(x => Object.assign(x, pt[x.h])); }
+    // e esse pedido tem um tempo curto: a consulta das edições brasileiras às vezes leva mais de 10 s ou falha
+    if (!text) { const pt = await titlesFast(results.map(x => x.h)); results.forEach(x => Object.assign(x, pt[x.h])); }
     return { more: page * lim < Math.max((j && j.numFound) || 0, (j2 && j2.numFound) || 0), results };
   }
   // na busca por relevância, a obra com exatamente o título procurado vem antes, e entre elas a mais avaliada
@@ -157,12 +167,22 @@ export function makeBooks({ fetchFn = fetch, olBase = 'https://openlibrary.org' 
     const [pt, br] = await Promise.all([titlesOf(ids, false), titlesOf(ids, true).catch(() => ({}))]);
     return { ...pt, ...br };
   }
+  // o mesmo, mas só com o que chegar dentro de ptWait; o resto termina por trás e fica guardado para a próxima vez
+  async function titlesFast(ids) {
+    const got = [{}, {}], all = Promise.all([false, true].map((br, i) => titlesOf(ids, br).then(v => { got[i] = v; }, () => {})));
+    let t; await Promise.race([all, new Promise(ok => { t = setTimeout(ok, ptWait); })]); clearTimeout(t);
+    return { ...got[0], ...got[1] };
+  }
+  const brOff = new Map(); // consultas de edições brasileiras que falharam há pouco: espera 10 min antes de repetir
   async function titlesOf(ids, br) {
     const by = new Map(ids.map(i => String(i).match(/^olh?:(OL\d{1,10}W)$/)).filter(Boolean).slice(0, 40).map(m => [m[0], m[1]]));
     if (!by.size) return {};
     const keys = uniq([...by.values()]).sort();
     const p = new URLSearchParams({ q: `key:(${keys.map(k => `"/works/${k}"`).join(' OR ')})` + (br ? ' (isbn:97885* OR isbn:97865*)' : ''), fields: 'key,title,' + FE, limit: String(keys.length), lang: 'pt' });
-    const docs = new Map((((await get('/search.json?' + p)) || {}).docs || []).map(d => [String(d.key).replace('/works/', ''), d]));
+    const path = '/search.json?' + p;
+    if (br && Date.now() - (brOff.get(path) || 0) < 10 * 60e3) return {};
+    const j = await get(path, br ? 1 : 3).catch(e => { if (br) { if (brOff.size > 200) brOff.clear(); brOff.set(path, Date.now()); } throw e; });
+    const docs = new Map(((j || {}).docs || []).map(d => [String(d.key).replace('/works/', ''), d]));
     const out = {};
     for (const [id, k] of by) { const d = docs.get(k), t = ptTitle(d); if (t) out[id] = { t, o: d.title && fold(d.title) !== fold(t) ? d.title : '' }; }
     return out;

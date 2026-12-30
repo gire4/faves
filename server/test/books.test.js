@@ -80,3 +80,20 @@ test('Open Library: quadrinhos brasileiros sem assunto entram em quadrinhos, nã
   assert.deepEqual((await b.list({ kind: 'hq', q: 'x' })).results.map(x => x.t), ['Turma da Mônica', 'Batman: A piada mortal']);
   assert.deepEqual((await b.list({ kind: 'livro', q: 'x' })).results.map(x => x.t), ['Batman e a Filosofia']);
 });
+
+test('Open Library: a lista não espera a consulta lenta de títulos e não a repete', async () => {
+  let br = 0;
+  const fetchFn = async u => {
+    const q = new URL(String(u)).searchParams.get('q');
+    if (q.includes('isbn:')) { br++; await new Promise(ok => setTimeout(ok, 300)); return json({}, 503); }
+    if (q.startsWith('key:')) return json({ docs: [{ key: '/works/OL5W', title: 'Dune', editions: ed('Duna') }] });
+    return json({ numFound: 1, docs: [{ key: '/works/OL5W', title: 'Dune' }] });
+  };
+  const b = makeBooks({ fetchFn, olBase: 'http://ol', ptWait: 50 }), t0 = Date.now();
+  const [r] = await Promise.all([b.list({}), b.list({})]);
+  assert.ok(Date.now() - t0 < 250, 'esperou a consulta lenta');
+  assert.equal(r.results[0].t, 'Duna');
+  await new Promise(ok => setTimeout(ok, 400));
+  await b.list({});
+  assert.equal(br, 1);
+});

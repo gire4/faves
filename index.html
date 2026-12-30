@@ -1509,7 +1509,7 @@ if(location.hash==='#edit')render();
 /* ===== Top 5 escolhido pela pessoa (fica em st.pf.top[categoria]) ===== */
 let TP=null,TPW=0;
 const myTop=c=>((st.pf.top||{})[c]||[]).filter(i=>I[i]&&I[i].c===c);
-function topOpen(c){if(!SES)return toast('Entre na sua conta para montar seu Top 5');c=c||T;TP={c,l:myTop(c).slice(0,5),q:'',dg:-1};if(c==='filme'||c==='serie')loadFM();setTimeout(tpLive);
+function topOpen(c){if(!SES)return toast('Entre na sua conta para montar seu Top 5');c=c||T;TP={c,l:myTop(c).slice(0,5),q:'',dg:-1};for(const k in TPX)if(typeof TPX[k]==='string'&&TPX[k]!=='…')delete TPX[k];if(c==='filme'||c==='serie')loadFM();setTimeout(tpLive);
  mOpen('tp',`Editar Top 5 · ${C[c]}`,`<div class="tpw"><div><div class="tph"><b>Seu Top 5</b><small class="mu" id="tp-n"></small></div><ol class="tpl" id="tp-l"></ol></div><div><label class="tps"><input id="tp-q" type="search" aria-label="Buscar no catálogo" placeholder="Buscar ${C[c].toLowerCase()} no catálogo" autocomplete="off" oninput="TP.q=this.value;tpRes();tpLive()"></label><div class="tpr" id="tp-r"></div></div></div>`,
  `<button class="btn" onclick="mClose('tp')">Cancelar</button><button class="btn ac" onclick="tpSave()">Salvar Top 5</button>`,'lg');tpDraw();$('#tp-q').focus()}
 const tpRow=id=>{const x=I[id],r=(st.lib[id]||{}).r;return`${cv(id)}<span class="tpt"><span>${E(x.t)}</span><small>${E(x.y||'')}${r?' · '+starT(r):''}</small></span>`};
@@ -1523,7 +1523,7 @@ function tpCand(){const c=TP.c,f=fold(TP.q.trim()),hit=x=>!f||fold(x.t).includes
  return a.sort((x,y)=>(/^(anime|manga|jogo)$/.test(c)?V(x)-V(y):0)||P(x)-P(y)||R(y.id)-R(x.id)||(st.lib[y.id]?1:0)-(st.lib[x.id]?1:0)||(y.v||0)-(x.v||0)).slice(0,40)}
 function tpRes(){const b=$('#tp-r');if(!b||!TP)return;const full=TP.l.length>=5,a=tpCand(),lv=TPX[TP.c+'|'+fold(TP.q.trim())],wait=(TP.c==='filme'||TP.c==='serie')&&!FM||lv==='…',lerr=typeof lv==='string'&&lv!=='…'?lv:'';
  if(wait&&!TPW)TPW=setInterval(()=>{if(!FM)return;clearInterval(TPW);TPW=0;tpRes()},300);
- b.innerHTML=a.map(x=>{const on=TP.l.includes(x.id);return`<button class="tpi ${on?'on':''}" onclick="tpTog('${x.id}')" ${!on&&full?'disabled title="Seu Top 5 está completo"':''} aria-pressed="${on}">${tpRow(x.id)}<i class="tg" aria-hidden="true">${on?'✓':'+'}</i></button>`}).join('')+(wait?`<div class="em ld">${lv==='…'?'Procurando…':'Carregando…'}</div>`:lerr&&!a.length?`<div class="em">${E(lerr)}</div>`:a.length?'':'<div class="em">Nada encontrado.</div>')}
+ b.innerHTML=a.map(x=>{const on=TP.l.includes(x.id);return`<button class="tpi ${on?'on':''}" onclick="tpTog('${x.id}')" ${!on&&full?'disabled title="Seu Top 5 está completo"':''} aria-pressed="${on}">${tpRow(x.id)}<i class="tg" aria-hidden="true">${on?'✓':'+'}</i></button>`}).join('')+(wait?`<div class="em ld">${lv==='…'?'Procurando…':'Carregando…'}</div>`:lerr?`<div class="em">${E(lerr)}<br><button class="btn" style="margin-top:12px" onclick="tpAgain()">Tentar de novo</button></div>`:a.length?'':'<div class="em">Nada encontrado.</div>')}
 function tpTog(id){const L=TP.l,i=L.indexOf(id);if(i>=0)L.splice(i,1);else if(L.length<5)L.push(id);else return toast('Seu Top 5 já tem 5 obras');const q=$('#tp-q'),y=$('#tp-r').scrollTop;tpDraw();$('#tp-r').scrollTop=y}
 function tpMv(a,b){const L=TP.l;if(a<0||b<0||a>=L.length||b>=L.length||a===b)return;const [x]=L.splice(a,1);L.splice(b,0,x);tpDraw();const k=$(`#tp-l li[data-n="${b}"] button:${b>a?'nth-of-type(2)':'nth-of-type(1)'}`);if(k&&!k.disabled)k.focus()}
 function tpSave(){const c=TP.c;st.pf.top=st.pf.top||{};st.pf.top[c]=TP.l.slice(0,5);TP.l.forEach(keep);sv();mClose('tp');TP=null;topCat(c,'me');toast('Top 5 salvo')}
@@ -1798,8 +1798,12 @@ const TPX={};let TPLT=0;
 function tpLive(){clearTimeout(TPLT);if(!TP)return;const c=TP.c,q=TP.q.trim(),k=c+'|'+fold(q);
  const al=/^(anime|manga|jogo|livro|hq|musica)$/.test(c),tm=/^(filme|serie)$/.test(c);if(!al&&!tm||TPX[k]&&TPX[k]!=='…'||!al&&q.length<2)return;
  if(al&&typeof alPage!=='function')return;
- TPX[k]='…';tpRes();TPLT=setTimeout(async()=>{try{TPX[k]=al?(await alPage(c,q?{q,sort:'POPULARITY_DESC',per:30}:{sort:'POPULARITY_DESC',per:40})).l:(await tmGet(`search?type=${c==='serie'?'tv':'movie'}&q=${encodeURIComponent(q)}`)).results.map(rowsToObj)}
-  catch(e){TPX[k]=e.s===503?[]:e.message}if(TP&&TP.c===c)tpRes()},q?350:0)}
+ TPX[k]='…';tpRes();TPLT=setTimeout(()=>{const fim=v=>{TPX[k]=v;if(TP&&TP.c===c)tpRes()},
+  /* sem resposta em 15 s, troca o "Procurando…" por um aviso; se ela chegar depois, a lista aparece sozinha */
+  lento=setTimeout(()=>fim('A busca está demorando mais que o normal.'),15e3);
+  (async()=>al?(await alPage(c,q?{q,sort:'POPULARITY_DESC',per:30}:{sort:'POPULARITY_DESC',per:40})).l:(await tmGet(`search?type=${c==='serie'?'tv':'movie'}&q=${encodeURIComponent(q)}`)).results.map(rowsToObj))()
+   .catch(e=>e.s===503?[]:/fetch|network|load failed/i.test(e.message)?'Não deu para buscar agora. Confira sua internet.':e.message||'Não deu para buscar agora.').then(v=>{clearTimeout(lento);if(Array.isArray(v)||!Array.isArray(TPX[k]))fim(v)})},q?350:0)}
+function tpAgain(){if(!TP)return;delete TPX[TP.c+'|'+fold(TP.q.trim())];tpLive()}
 
 /* Atividade: coluna com quem você segue e sugestões de perfis */
 function atvPRow(h,x,sub,f){return`<div class="atp"><a href="#u-@${E(h)}">${atvAv(x)}<span class="tpt"><span>${E(x.n)}</span><small>@${E(x.h||h)}${sub?' · '+sub:''}</small></span></a>${SES?`<button class="btn ${f?'':'ac'}" onclick="atvFollow('${E(h)}')" aria-label="${f?'Deixar de seguir':'Seguir'} ${E(x.n)}">${f?'Seguindo':'Seguir'}</button>`:''}</div>`}
