@@ -26,8 +26,8 @@ const signup = async u => TOK[u] || (TOK[u] = (await call('POST', '/api/signup',
 const list = async (t, st = 'open') => (await call('GET', '/api/mod/support?status=' + st, null, t)).body.messages;
 
 test('suporte: com conta, a resposta chega no site e só quem tem permissão lê', async () => {
-  const dona = await signup('dona'), mod = await signup('moderadora'), ana = await signup('ana'), bia = await signup('bia');
-  await call('POST', '/api/mod/team', { username: 'moderadora', confirm: 'moderadora', perms: ['comments'], add: 1 }, dona);
+  const dona = await signup('dona'), mod = await signup('mod.lia'), ana = await signup('ana'), bia = await signup('bia');
+  await call('POST', '/api/mod/team', { username: 'mod.lia', confirm: 'mod.lia', perms: ['comments'], add: 1 }, dona);
 
   assert.equal((await call('POST', '/api/support', { c: 'erro', t: 'curta' }, ana)).status, 400);
   assert.equal((await call('POST', '/api/support', { c: 'toString', t: 'Assunto que não existe' }, ana)).status, 400);

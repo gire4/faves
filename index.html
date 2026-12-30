@@ -2,6 +2,9 @@
 <html lang="pt-BR">
 <head><script>try{if(localStorage.getItem("faves_tema")!=="escuro")document.documentElement.dataset.theme="light"}catch(e){}</script>
 <meta charset="utf-8">
+<!-- Lista do que a página pode carregar e com quem pode falar. Ao usar um serviço novo, acrescente o endereço dele aqui -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' https:; connect-src 'self' https://raw.githubusercontent.com https://faves-mldk.onrender.com https://accounts.google.com/gsi/ https://graphql.anilist.co https://pt.wikipedia.org https://en.wikipedia.org https://www.wikidata.org https://cdn.jsdelivr.net; frame-src https://open.spotify.com https://accounts.google.com/gsi/; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Faves</title>
 <link rel="icon" href="icones/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="icones/icone-32.png" sizes="32x32" type="image/png">
@@ -410,7 +413,7 @@ p{text-wrap:pretty}.sbt{margin:8px 0 16px;text-wrap:balance}.sbt.nr{max-width:52
 <main><div class="top"><input id="q" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Pesquisar obras e pessoas…" oninput="srch(this.value)" onblur="setTimeout(()=>$('#sr').style.display='none',200)"><div id="sr"></div><button id="bell" class="bell" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="ntp" aria-label="Notificações" onclick="ntToggle()" style="display:none"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><b id="bellN" style="display:none"></b></button><div id="ntp" class="ntp" role="region" aria-label="Notificações"></div></div><div id="v"></div><footer class="syf" aria-hidden="true"><i class="sy"></i></footer><nav class="lgn" aria-label="Informações do site"><a href="#privacidade">Privacidade</a><a href="#termos">Termos de uso</a><a href="#suporte">Suporte</a></nav></main></div>
 <div id="toast"></div><div id="md" onclick="if(event.target===this)this.classList.remove('on')"><div class="pn" id="mb"></div></div>
 <script>
-const $=s=>document.querySelector(s),E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=s=>document.querySelector(s),E=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const C={filme:'Filmes',serie:'Séries',anime:'Animes',manga:'Mangás',livro:'Livros',jogo:'Jogos',hq:'Quadrinhos',musica:'Música'};
 const S={want:'Quero consumir',doing:'Consumindo',done:'Concluído',drop:'Abandonado',pause:'Pausado'};
 /* GIFs por link: só de serviços de GIF conhecidos, para um perfil não carregar imagens de qualquer site */
@@ -544,7 +547,7 @@ top:['Top 5',()=>{const mine=me?((st.pf.top||{})[T]||[]).filter(i=>I[i]&&I[i].c=
 doing:['Consumindo agora',()=>{const d=ks.filter(i=>l[i].s==='doing');return d.length?`<div class="grid r1">${d.slice(0,16).map(card).join('')}</div>`:'<div class="em">Nada em andamento.</div>'}],
 cols:['Coleções',()=>{const c=x.remote?x.cols:st.cols.filter(c=>c.o===u&&(me||c.p==='pub'));return c.length?`<div class="grid r1" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">${c.slice(0,8).map(colCard).join('')}</div>`:'<div class="em">Nenhuma coleção pública.</div>'}],
 act:['Atividade recente',()=>{const a=[...st.act,...ACT].filter(a=>a.u===u&&I[a.id]).slice(0,6);return`<div class="pn">${a.map(actRow).join('')||'<div class="em">Sem atividade recente.</div>'}</div>`}]};
-const ord=(me?st.ord:['fav','top','doing','cols','act']).filter(k=>!(me&&st.hid.includes(k)));
+const ord=(me?st.ord:['fav','top','doing','cols','act']).filter(k=>!(me?st.hid:x.hid||[]).includes(k));
 return`${head(u,g)}
 <div class="ph" style="margin-top:12px"><div><h1 style="font-size:38px">${E(x.n)}</h1>${x.h?`<p class="mu" style="margin:2px 0 6px;font-weight:600">@${E(x.h)}</p>`:''}</div><div>${me?'<a class="btn ac" href="#edit">✦ Editar perfil</a> <a class="btn" href="#stats">Ver estatísticas</a>':`<button class="btn ${fl?'':'ac'}" onclick="follow('${u}')">${fl?'Seguindo':'Seguir'}</button> <a class="btn" href="#m-${u}">Match cultural</a>`}</div></div>
 ${pfBoxes(u,ks,dn,l,x,me)}
@@ -1305,7 +1308,7 @@ function remoteUser(p){const h=clean(p.username,20).replace(/[^a-z0-9._]/gi,'').
   col:c1?{m:q.col.m==='grad'&&c2?'grad':'solid',c1,c2:c2||c1}:undefined,
   pc:pc?{on:pc.on?1:0,fr:pc.fr==='pf3'?'pf7':okId(pc.fr)||'pf0',cap:String(pc.cap||'').slice(0,24),img:im&&im.t==='cv'&&I[im.id]?{t:'cv',id:im.id}:im&&okImg(im.d)?{t:'up',d:okImg(im.d)}:null}:{on:0}};
  neon1(pf);
- U[k]={n:clean(p.displayName,40).trim()||h,h,bio:String(p.bio||'').slice(0,160),lib,cols,pf,fl:'—',fg:Math.max(0,p.following|0),remote:1};return k}
+ U[k]={n:clean(p.displayName,40).trim()||h,h,bio:String(p.bio||'').slice(0,160),lib,cols,pf,fl:'—',fg:Math.max(0,p.following|0),hid:Array.isArray(p.hid)?p.hid:[],remote:1};return k}
 function loadRemote(k){if(RP[k]&&RP[k].busy)return RP[k].busy;RP[k]=RP[k]||{};
  return RP[k].busy=Promise.all([api('profile?u='+encodeURIComponent(k.slice(1))),new Promise(ok=>setTimeout(ok)).then(()=>CCP)]).then(([r])=>{remoteUser(r.profile);RP[k]={ok:1}}).catch(e=>{RP[k]=e.s===404?{err:'Perfil @'+k.slice(1)+' não encontrado.'}:U[k]?{ok:1}:{err:e.message}})
   .finally(()=>{const h=location.hash.toLowerCase();if(h.endsWith('-'+k)||/^#(home|feed)?$/.test(h))render()})}
@@ -1550,7 +1553,7 @@ function editP(){if(!SES){location.hash='login';return''}const p=st.pf,c=p.pc,o=
  <button class="tgl" role="switch" aria-checked="${!!c.on}" onclick="st.pf.pc.on=st.pf.pc.on?0:1;sv();render()"><i></i>Pendurar o photocard no perfil</button></div></section>
  <section class="eds"><h3>Música do perfil</h3><div class="etr">${tile('',"muOpen()",okMu(p.mu)?`<div class="none">♪</div><small>${MUT[p.mu.t]} do Spotify</small>`:'<div class="none">+</div><small>Nenhuma música</small>','Escolher música do perfil')}</div></section>
  <section class="eds"><h3>Chaveiros</h3><div class="etr">${tile('',"clOpen('ch')",chs.length?`<div class="tck">${chs.map(x=>ckArt(x,'',p.cc)).join('')}</div><small>${chs.map(x=>x[1]).join(' e ')}</small>`:'<div class="none">+</div><small>Nenhum chaveiro</small>','Escolher chaveiros')}</div>${chs.length?`<button class="btn" style="margin-top:10px" onclick="clOpen('ch',1)">Mudar cores</button>`:''}</section>`;
- const ly=`<section class="eds"><h3>Layout do perfil</h3><p class="mu">Arraste pelo ⠿ para mudar a ordem das seções. No teclado, foque no ⠿ e use as setas. Desligue o que não quiser mostrar.</p><ul class="lyl">${st.ord.map(k=>{const off=st.hid.includes(k);return`<li class="lyi${off?' off':''}" data-k="${k}"><button class="lyh" onpointerdown="lyDown(event)" onkeydown="lyKey(event,'${k}')" aria-label="Mover ${SEC[k][0]}. Use as setas para cima e para baixo">${EIC.grip}</button><div><b>${SEC[k][0]}</b><small>${SEC[k][1]}</small></div><button class="tgl" role="switch" aria-checked="${!off}" aria-label="Mostrar ${SEC[k][0]}" onclick="hd('${k}')"><i></i></button></li>`}).join('')}</ul></section>`;
+ const ly=`<section class="eds"><h3>Layout do perfil</h3><p class="mu">Arraste pelo ⠿ para mudar a ordem das seções. No teclado, foque no ⠿ e use as setas. Desligue o que não quiser mostrar a quem visita o seu perfil.</p><ul class="lyl">${st.ord.map(k=>{const off=st.hid.includes(k);return`<li class="lyi${off?' off':''}" data-k="${k}"><button class="lyh" onpointerdown="lyDown(event)" onkeydown="lyKey(event,'${k}')" aria-label="Mover ${SEC[k][0]}. Use as setas para cima e para baixo">${EIC.grip}</button><div><b>${SEC[k][0]}</b><small>${SEC[k][1]}</small></div><button class="tgl" role="switch" aria-checked="${!off}" aria-label="Mostrar ${SEC[k][0]}" onclick="hd('${k}')"><i></i></button></li>`}).join('')}</ul></section>`;
  const d=dirty();
  return`<div class="edh"><h1>Editar perfil</h1><a class="btn edbk" href="#u-me">‹ Voltar ao perfil</a></div><p class="mu sbt">Mude o que quiser e veja na prévia como fica. Fora o nome, nada é salvo até você confirmar.</p>
  <div class="chips" style="margin-top:16px" role="tablist"><button class="btn ${EDT==='ap'?'on':''}" role="tab" aria-selected="${EDT==='ap'}" onclick="EDT='ap';render()">Aparência</button><button class="btn ${EDT==='ly'?'on':''}" role="tab" aria-selected="${EDT==='ly'}" onclick="EDT='ly';render()">Layout do perfil</button></div>
@@ -1624,7 +1627,7 @@ function atvLoad(force){if(FD.busy||(!force&&FD.data&&Date.now()-FD.got<60000)||
   const rid=i=>map[i]&&I[map[i]]?map[i]:I[i]&&!I[i].ext?i:null,us={};
   Object.entries(d.users&&typeof d.users==='object'?d.users:{}).forEach(([k,v])=>{const h=clean(k,20).replace(/[^a-z0-9._]/gi,'').toLowerCase();if(!h||!v)return;const av=String(v.av||'');us[h]={n:clean(v.n,40)||h,h,av:GIFH.test(av)?av:/^[A-Za-z0-9_-]{10}(#c=[\d-]{7,23})?$/.test(av)&&API?API+'/api/avatar?u='+encodeURIComponent(h)+'&v='+av:''}});
   const ev=(Array.isArray(d.events)?d.events:[]).map(e=>{const id=rid(e&&e.id),u=String(e&&e.u||'').toLowerCase();if(!id||!us[u]||!/^(review|log|fav)$/.test(e.t))return null;
-   return{t:e.t,id,u,ts:+e.ts||0,r:nt(e.r),x:typeof e.x==='string'?e.x.slice(0,1500):'',k:typeof e.k==='string'?e.k.slice(0,80):'',d:/^\d{4}-\d{2}-\d{2}$/.test(e.d||'')?e.d:'',e:e.e?1:0,n:Math.max(0,e.n|0),c:Math.max(0,e.c|0)}}).filter(Boolean);
+   return{t:e.t,id,u,ts:+e.ts||0,r:nt(e.r),x:typeof e.x==='string'?e.x.slice(0,1500):'',k:/^(me-?\d{1,14}|[nf]_\w{1,38})$/.test(e.k||'')?e.k:'',d:/^\d{4}-\d{2}-\d{2}$/.test(e.d||'')?e.d:'',e:e.e?1:0,n:Math.max(0,e.n|0),c:Math.max(0,e.c|0)}}).filter(Boolean);
   const pp=(Array.isArray(d.people)?d.people:[]).map(x=>({u:String(x&&x.u||'').toLowerCase(),a:Math.max(0,x&&x.a|0),o:Math.max(0,x&&x.o|0)})).filter(x=>us[x.u]);FD.data={ev,us,pp};FD.got=Date.now();FD.fail=0;FD.lk0={...(st.lk||{})}})
  .catch(e=>{FD.err=e.message||'Não foi possível carregar a atividade.';FD.fail=Date.now()}).finally(()=>{FD.busy=0;if(/^#(atividade|i-|home$)/.test(location.hash)||!location.hash)render()})}
 const atvAgo=ts=>{const s=(Date.now()-ts)/1000;if(s<60)return'agora';if(s<3600)return'há '+Math.floor(s/60)+' min';if(s<86400)return'há '+Math.floor(s/3600)+' h';const d=Math.floor(s/86400);if(d<2)return'ontem';if(d<30)return'há '+d+' dias';const z=new Date(ts);return String(z.getDate()).padStart(2,'0')+'/'+String(z.getMonth()+1).padStart(2,'0')+'/'+z.getFullYear()};
