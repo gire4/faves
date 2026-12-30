@@ -116,6 +116,20 @@ CREATE TABLE IF NOT EXISTS suggestions (
   read INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);
+CREATE TABLE IF NOT EXISTS support (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL DEFAULT '',
+  topic TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  reply TEXT NOT NULL DEFAULT '',
+  replied_by INTEGER,
+  created_at BIGINT NOT NULL,
+  replied_at BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS support_status ON support(status, created_at);
+CREATE INDEX IF NOT EXISTS support_user ON support(user_id);
 CREATE TABLE IF NOT EXISTS synopses (
   h TEXT PRIMARY KEY,
   body TEXT NOT NULL,
@@ -199,6 +213,15 @@ CREATE TABLE IF NOT EXISTS synopses (
     delSug: id => run('DELETE FROM suggestions WHERE id = $1', [id]),
     synopsis: h => one('SELECT body, src FROM synopses WHERE h = $1', [h]),
     putSynopsis: (h, body, src, now) => run('INSERT INTO synopses (h, body, src, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (h) DO UPDATE SET body = excluded.body, src = excluded.src, created_at = excluded.created_at', [h, body, src, now]),
+    addSup: (uid, email, topic, body, now) => run('INSERT INTO support (user_id, email, topic, body, created_at) VALUES ($1,$2,$3,$4,$5)', [uid, email, topic, body, now]),
+    supById: id => one('SELECT p.*, u.username, u.display_name, r.username AS replier FROM support p LEFT JOIN users u ON u.id = p.user_id LEFT JOIN users r ON r.id = p.replied_by WHERE p.id = $1', [id]),
+    sups: async (open, since) => (await pool.query(`SELECT p.*, u.username, u.display_name, r.username AS replier FROM support p LEFT JOIN users u ON u.id = p.user_id LEFT JOIN users r ON r.id = p.replied_by WHERE p.status ${open ? '=' : '<>'} 'open' AND p.created_at >= $1 ORDER BY ${open ? 'p.created_at, p.id' : 'p.replied_at DESC, p.id DESC'} LIMIT 300`, [since])).rows.map(row),
+    supsOf: async (uid, since) => (await pool.query('SELECT * FROM support WHERE user_id = $1 AND created_at >= $2 ORDER BY created_at DESC, id DESC LIMIT 50', [uid, since])).rows.map(row),
+    supsOpen: async since => Number((await one("SELECT COUNT(*) AS n FROM support WHERE status = 'open' AND created_at >= $1", [since])).n),
+    // só muda o que ainda está no estado "from": duas pessoas não respondem a mesma mensagem
+    setSup: async (id, from, to, reply, rid, now) => (await run('UPDATE support SET status = $3, reply = $4, replied_by = $5, replied_at = $6 WHERE id = $1 AND status = $2', [id, from, to, reply, rid, now])).rowCount,
+    delSup: id => run('DELETE FROM support WHERE id = $1', [id]),
+    delOldSups: before => run('DELETE FROM support WHERE created_at < $1', [before]),
     delOldSugs: before => run('DELETE FROM suggestions WHERE created_at < $1', [before]),
     recentComments: async limit => (await pool.query("SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id WHERE c.status = 'ok' ORDER BY c.created_at DESC LIMIT $1", [limit])).rows.map(row),
     recentHeads: async limit => (await pool.query('SELECT s.user_id, u.username, u.display_name, s.updated_at FROM states s JOIN users u ON u.id = s.user_id ORDER BY s.updated_at DESC LIMIT $1', [limit])).rows.map(row),
@@ -322,6 +345,20 @@ CREATE TABLE IF NOT EXISTS suggestions (
   read INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS suggestions_date ON suggestions(created_at);
+CREATE TABLE IF NOT EXISTS support (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL DEFAULT '',
+  topic TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  reply TEXT NOT NULL DEFAULT '',
+  replied_by INTEGER,
+  created_at INTEGER NOT NULL,
+  replied_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS support_status ON support(status, created_at);
+CREATE INDEX IF NOT EXISTS support_user ON support(user_id);
 CREATE TABLE IF NOT EXISTS synopses (
   h TEXT PRIMARY KEY,
   body TEXT NOT NULL,
@@ -406,6 +443,15 @@ CREATE TABLE IF NOT EXISTS synopses (
     delSug: p('DELETE FROM suggestions WHERE id = ?'),
     synopsis: p('SELECT body, src FROM synopses WHERE h = ?'),
     putSynopsis: p('INSERT INTO synopses (h, body, src, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(h) DO UPDATE SET body = excluded.body, src = excluded.src, created_at = excluded.created_at'),
+    addSup: p('INSERT INTO support (user_id, email, topic, body, created_at) VALUES (?, ?, ?, ?, ?)'),
+    supById: p('SELECT p.*, u.username, u.display_name, r.username AS replier FROM support p LEFT JOIN users u ON u.id = p.user_id LEFT JOIN users r ON r.id = p.replied_by WHERE p.id = ?'),
+    supsOpenList: p("SELECT p.*, u.username, u.display_name, r.username AS replier FROM support p LEFT JOIN users u ON u.id = p.user_id LEFT JOIN users r ON r.id = p.replied_by WHERE p.status = 'open' AND p.created_at >= ? ORDER BY p.created_at, p.id LIMIT 300"),
+    supsDoneList: p("SELECT p.*, u.username, u.display_name, r.username AS replier FROM support p LEFT JOIN users u ON u.id = p.user_id LEFT JOIN users r ON r.id = p.replied_by WHERE p.status <> 'open' AND p.created_at >= ? ORDER BY p.replied_at DESC, p.id DESC LIMIT 300"),
+    supsOf: p('SELECT * FROM support WHERE user_id = ? AND created_at >= ? ORDER BY created_at DESC, id DESC LIMIT 50'),
+    supsOpen: p("SELECT COUNT(*) AS n FROM support WHERE status = 'open' AND created_at >= ?"),
+    setSup: p('UPDATE support SET status = ?3, reply = ?4, replied_by = ?5, replied_at = ?6 WHERE id = ?1 AND status = ?2'),
+    delSup: p('DELETE FROM support WHERE id = ?'),
+    delOldSups: p('DELETE FROM support WHERE created_at < ?'),
     delOldSugs: p('DELETE FROM suggestions WHERE created_at < ?'),
     recentComments: p("SELECT c.id, c.body, c.created_at, c.review_user, c.review_key, u.username, u.display_name FROM comments c JOIN users u ON u.id = c.author_id WHERE c.status = 'ok' ORDER BY c.created_at DESC LIMIT ?"),
     stateAt: p('SELECT updated_at FROM states WHERE user_id = ?'),
@@ -490,6 +536,14 @@ CREATE TABLE IF NOT EXISTS synopses (
     delSug: async id => { s.delSug.run(id); },
     synopsis: async h => row(s.synopsis.get(h)),
     putSynopsis: async (h, body, src, now) => { s.putSynopsis.run(h, body, src, now); },
+    addSup: async (...a) => { s.addSup.run(...a); },
+    supById: async id => row(s.supById.get(id)),
+    sups: async (open, since) => (open ? s.supsOpenList : s.supsDoneList).all(since).map(row),
+    supsOf: async (uid, since) => s.supsOf.all(uid, since).map(row),
+    supsOpen: async since => Number(s.supsOpen.get(since).n),
+    setSup: async (...a) => Number(s.setSup.run(...a).changes),
+    delSup: async id => { s.delSup.run(id); },
+    delOldSups: async before => { s.delOldSups.run(before); },
     delOldSugs: async before => { s.delOldSugs.run(before); },
     recentComments: async limit => s.recentComments.all(limit).map(row),
     putState: async (...a) => { s.putState.run(...a); },

@@ -27,7 +27,7 @@ const SUB = { c: 'livro', t: 'Livro Raro', y: '1987', b: 'Autora X', d: 'Uma des
 
 test('equipe: só o dono adiciona, com confirmação do @, e controla as permissões', async () => {
   const dona = await signup('dona.site'), mod = await signup('mari.mod'), outra = await signup('outra');
-  assert.deepEqual((await call('GET', '/api/me', null, dona)).body.mod, { owner: true, perms: ['review', 'catalog', 'comments'] });
+  assert.deepEqual((await call('GET', '/api/me', null, dona)).body.mod, { owner: true, perms: ['review', 'catalog', 'comments', 'support'] });
   assert.equal((await call('GET', '/api/me', null, mod)).body.mod, null);
   assert.equal((await call('GET', '/api/mod/team', null, outra)).status, 403);
 

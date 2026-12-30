@@ -54,6 +54,7 @@ O que ele faz:
 - Limite de tentativas de login e de cadastro.
 - Moderação: `MOD_OWNER` define quem é dona do site; ela adiciona moderadores e escolhe as permissões de cada um.
 - Sugestões para o site (`#sugestoes`): quem tem conta envia, e toda a equipe de moderação lê na aba **Sugestões** da Moderação. Cada sugestão é apagada sozinha 15 dias depois do envio (`SUG_DAYS` em `server/server.js`).
+- Suporte (`#suporte`): dúvidas frequentes e contato. Quem tem conta recebe a resposta no site; quem não consegue entrar deixa um e-mail e recebe por lá (precisa do envio de e-mails ligado). As mensagens chegam na aba **Suporte** da Moderação, visível só para o dono e para quem tiver a permissão "Responder ao suporte", e são apagadas 90 dias depois do envio (`SUP_DAYS` em `server/server.js`).
 - Serve também o próprio site (`index.html`, `filmes.json`, `tmdb.json`).
 
 ### Rodar no computador

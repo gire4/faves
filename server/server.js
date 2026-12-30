@@ -42,7 +42,7 @@ import { makeGifs, GIF_RE } from './gifs.js';
 import { makeBooks, GENEROS_LIVRO } from './books.js';
 import { isPt, makeTranslator } from './pt.js';
 import { makeMusic, GENEROS_MUSICA } from './music.js';
-import { makeMailer, resetMail, verifyMail } from './mail.js';
+import { makeMailer, resetMail, verifyMail, supportMail } from './mail.js';
 import { screen } from './automod.js';
 import { makeCovers, cleanCover } from './covers.js';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +70,9 @@ let db = null, dbError = null;
 // (no plano grátis ele dorme e acorda várias vezes) e depois de hora em hora.
 const SUG_DAYS = 15, sugSince = () => Date.now() - SUG_DAYS * 864e5;
 export const purgeSugs = () => db.delOldSugs(sugSince());
+// mensagens do suporte: guardadas por 90 dias
+const SUP_DAYS = 90, supSince = () => Date.now() - SUP_DAYS * 864e5;
+export const purgeSups = () => db.delOldSups(supSince());
 const hideUrls = t => String(t).replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[endereço oculto]');
 export const ready = (async () => {
   for (;;) {
@@ -78,6 +81,7 @@ export const ready = (async () => {
       // contas antigas ganham a chave de busca sem acento
       for (const u of await db.missingKeys()) await db.setKey(u.id, searchKey(u.username, u.display_name));
       await purgeSugs();
+      await purgeSups();
       dbError = null;
       console.log(`Banco conectado (${db.kind})`);
       return;
@@ -130,7 +134,7 @@ async function auth(req) {
   if (user && Date.now() - Number(s.last_at || 0) > 5 * 60e3) db.touchSession(s.token_hash, Date.now()).catch(() => {});
   return user ? { user, tokenHash: s.token_hash } : null;
 }
-setInterval(() => db && Promise.all([db.delExpired(Date.now()), db.delExpiredTokens(Date.now()), purgeSugs()]).catch(e => console.error(hideUrls(e.message))), 36e5).unref();
+setInterval(() => db && Promise.all([db.delExpired(Date.now()), db.delExpiredTokens(Date.now()), purgeSugs(), purgeSups()]).catch(e => console.error(hideUrls(e.message))), 36e5).unref();
 
 // ---------- limite de tentativas ----------
 const hits = new Map();
@@ -935,7 +939,7 @@ routes['DELETE /api/comments'] = async (req, a, url) => {
 // ---------- moderação ----------
 // MOD_OWNER: @ (ou vários, separados por vírgula) de quem é dono do site. O dono tem todas as
 // permissões e é o único que adiciona, edita e remove moderadores.
-const PERMS = ['review', 'catalog', 'comments'];
+const PERMS = ['review', 'catalog', 'comments', 'support'];
 const SUB_CATS = ['jogo', 'filme', 'serie', 'anime', 'livro', 'manga', 'hq', 'musica'];
 const owners = () => new Set(str(process.env.MOD_OWNER).split(/[\s,;]+/).map(x => x.replace(/^@/, '').toLowerCase()).filter(Boolean));
 const cleanPerms = v => PERMS.filter(p => (Array.isArray(v) ? v : str(v).split(',')).includes(p));
@@ -1002,6 +1006,7 @@ routes['GET /api/mod/overview'] = async (req, a) => {
   const counts = Object.fromEntries((await db.subCounts()).map(x => [x.status, Number(x.n)]));
   if (m.perms.includes('comments')) counts.held = (await db.heldComments()).length + (await db.flagsByStatus('held')).length;
   counts.sugs = await db.sugsNew(sugSince());
+  if (m.perms.includes('support')) counts.sup = await db.supsOpen(supSince());
   return [200, { mod: m, counts, ownerConfigured: owners().size > 0 }];
 };
 // sugestões para o site (menu "Sugestões"): qualquer pessoa com conta envia, toda a moderação lê
@@ -1023,6 +1028,57 @@ routes['GET /api/mod/suggestions'] = async (req, a) => {
 };
 routes['POST /api/mod/suggestions/read'] = async (req, a) => { await needMod(a); await db.readSug(Number((await readJson(req)).id) || 0); return [200, { ok: true }]; };
 routes['DELETE /api/mod/suggestions'] = async (req, a, url) => { await needMod(a); await db.delSug(Number(url.searchParams.get('id')) || 0); return [204]; };
+// ---------- suporte (menu "Suporte") ----------
+// Quem tem conta recebe a resposta no site (sininho e "Minhas mensagens"). Quem não consegue entrar
+// deixa um e-mail e recebe por lá. Só vê as mensagens quem tem a permissão "support".
+const SUP_TOPICS = { conta: 'Conta e acesso', erro: 'Erro no site', estante: 'Biblioteca e avaliações', denuncia: 'Denúncia', pix: 'Apoio e Pix', outro: 'Outro assunto' };
+const cleanMsg = v => str(v).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/\n{3,}/g, '\n\n').trim();
+const pubSup = x => ({ id: x.id, c: x.topic, t: x.body, status: x.status, r: x.reply, at: x.created_at, rat: Number(x.replied_at) || 0 });
+routes['POST /api/support'] = async (req) => {
+  const b = await readJson(req), a = await auth(req);
+  if (!a && req.headers.authorization) throw new HttpError(401, 'Sessão expirada. Entre de novo.');
+  const t = cleanMsg(b.t), topic = str(b.c), email = a ? '' : str(b.email).trim().toLowerCase();
+  if (!Object.hasOwn(SUP_TOPICS, topic)) throw new HttpError(400, 'Escolha um assunto.');
+  if (!a && (!EMAIL_RE.test(email) || email.length > 254)) throw new HttpError(400, 'Digite um e-mail válido para receber a resposta.');
+  if (t.length < 10) throw new HttpError(400, 'Escreva um pouco mais: a mensagem precisa ter pelo menos 10 caracteres.');
+  if (t.length > 2000) throw new HttpError(400, 'A mensagem pode ter no máximo 2000 caracteres.');
+  // aqui só barra spam de links: quem denuncia uma ofensa pode precisar citar o texto
+  if ((t.match(/https?:\/\/|www\./gi) || []).length > 5) throw new HttpError(400, 'A mensagem tem links demais. Deixe no máximo 5.');
+  if (limited('sup:' + (a ? a.user.id : 'ip:' + ip(req)), a ? 5 : 3, 36e5) || (!a && limited('sup-sem-login', 100, 864e5))) throw new HttpError(429, 'Muitas mensagens seguidas. Tente de novo mais tarde.');
+  await db.addSup(a ? a.user.id : null, email, topic, t, Date.now());
+  return [201, { ok: true }];
+};
+routes['GET /api/support/mine'] = async (req, a) => [200, { days: SUP_DAYS, messages: (await db.supsOf(a.user.id, supSince())).map(pubSup) }];
+routes['GET /api/mod/support'] = async (req, a, url) => {
+  await need(a, 'support');
+  const list = await db.sups(url.searchParams.get('status') !== 'done', supSince());
+  return [200, { days: SUP_DAYS, mail: MAIL.on, messages: list.map(x => ({ ...pubSup(x), u: x.username || null, n: x.display_name || x.username || null, e: x.email, rev: x.replier || null })) }];
+};
+routes['POST /api/mod/support/reply'] = async (req, a) => {
+  await need(a, 'support');
+  const b = await readJson(req), x = await db.supById(Number(b.id) || 0), r = cleanMsg(b.t);
+  if (!x) throw new HttpError(404, 'Essa mensagem não existe mais.');
+  if (r.length < 2) throw new HttpError(400, 'Escreva a resposta.');
+  if (r.length > 2000) throw new HttpError(400, 'A resposta pode ter no máximo 2000 caracteres.');
+  if (!x.user_id && !MAIL.on) throw new HttpError(503, 'O envio de e-mails não está ligado no servidor.');
+  if (!(await db.setSup(x.id, 'open', 'answered', r, a.user.id, Date.now()))) throw new HttpError(409, 'Essa mensagem já foi respondida ou encerrada por outra pessoa.');
+  if (x.user_id) await notify(x.user_id, 'sup', { x: excerpt(r) });
+  else {
+    try { await MAIL.send({ to: x.email, ...supportMail(x.body, r) }); }
+    catch (e) {
+      console.error('Suporte:', hideUrls(e.message));
+      await db.setSup(x.id, 'answered', 'open', '', null, 0); // não saiu: volta para a fila
+      throw new HttpError(502, 'O e-mail não foi enviado. A mensagem continua em aberto, tente de novo.');
+    }
+  }
+  return [200, { ok: true }];
+};
+routes['POST /api/mod/support/close'] = async (req, a) => {
+  await need(a, 'support');
+  if (!(await db.setSup(Number((await readJson(req)).id) || 0, 'open', 'closed', '', a.user.id, Date.now()))) throw new HttpError(409, 'Essa mensagem já foi respondida ou encerrada por outra pessoa.');
+  return [200, { ok: true }];
+};
+routes['DELETE /api/mod/support'] = async (req, a, url) => { await need(a, 'support'); await db.delSup(Number(url.searchParams.get('id')) || 0); return [204]; };
 routes['GET /api/mod/submissions'] = async (req, a, url) => {
   const st = str(url.searchParams.get('status')) || 'pending';
   if (!['pending', 'approved', 'rejected', 'removed'].includes(st)) throw new HttpError(400, 'Status inválido.');
@@ -1181,7 +1237,7 @@ async function serveAvatar(req, res, url) {
   res.writeHead(200, { 'Content-Type': 'image/' + (m[1] === 'jpg' ? 'jpeg' : m[1]), 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' });
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
-const PUBLIC = new Set(['POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/gif', 'GET /api/games/item', 'GET /api/books/list', 'GET /api/books/item', 'GET /api/books/titles', 'GET /api/synopsis', 'POST /api/anime/titles', 'GET /api/anime/search', 'GET /api/music/list', 'GET /api/music/item', 'GET /api/catalog']);
+const PUBLIC = new Set(['POST /api/support', 'POST /api/signup', 'POST /api/login', 'POST /api/password/forgot', 'POST /api/password/reset', 'POST /api/email/verify', 'POST /api/google', 'GET /api/config', 'POST /api/logout', 'GET /api/handle', 'GET /api/search', 'GET /api/profile', 'GET /api/feed', 'GET /api/review', 'GET /api/tmdb/search', 'GET /api/tmdb/discover', 'GET /api/tmdb/item', 'GET /api/games/list', 'GET /api/gif', 'GET /api/games/item', 'GET /api/books/list', 'GET /api/books/item', 'GET /api/books/titles', 'GET /api/synopsis', 'POST /api/anime/titles', 'GET /api/anime/search', 'GET /api/music/list', 'GET /api/music/item', 'GET /api/catalog']);
 
 // ---------- arquivos do site ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp' };
