@@ -268,7 +268,7 @@ main:has(.esb){padding-bottom:110px}body:has(.esb) #toast{bottom:calc(100px + en
 .thb svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .sb .sbm~a#au{margin-top:0}
 /* no celular a página fica presa na largura da tela: sem zoom de toque (o iPhone deixava a página solta para os lados), e campos com 16px para o Safari não dar zoom sozinho ao digitar */
-@media(max-width:800px){html{overflow-x:hidden;overscroll-behavior-x:none;touch-action:pan-y;-webkit-text-size-adjust:100%}body{overflow-x:clip;touch-action:pan-y}.mdl,.mbb,.tpr,#sr,#md .pn.wd{touch-action:pan-y}.grid.r1,.cast,.fnr,.ycw{touch-action:pan-x pan-y;overscroll-behavior-x:contain}.car .sl{transform:none}input:not([type=checkbox],[type=radio],[type=range],[type=color]),select,textarea{font-size:16px!important}}
+@media(max-width:800px){html{overflow-x:hidden;overscroll-behavior-x:none;touch-action:pan-y;-webkit-text-size-adjust:100%}body{overflow-x:clip;touch-action:pan-y}.mdl,.mbb,.tpr,#sr,#md .pn.wd{touch-action:pan-y}.grid.r1,.cast,.fnr,.ycw{touch-action:pan-x pan-y;overscroll-behavior-x:contain}.car .sl{transform:none}input:not([type=checkbox],[type=radio],[type=range],[type=color]),select,textarea{font-size:16px!important}html.zm,html.zm *{touch-action:auto!important}}
 /* no celular a barra mostra os principais, com a conta no centro, e o resto abre no botão Mais */
 .sbm{display:contents}.sbb,.sb a>svg{display:none}
 @media(max-width:800px){.sb{gap:2px;align-items:stretch}.sb>a,.sbb{flex:1 1 0!important;min-width:0;display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:50px;padding:5px 2px!important;font-size:11px;line-height:1.2;border-radius:10px}.sb>a>svg,.sbb svg{display:block;width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.sb a.on,.sbb.on{box-shadow:none;background:var(--p2);color:var(--ac)}.sbb{border:0;background:none;color:var(--mu);font-weight:500;cursor:pointer}#au span{max-width:100%}.sb>[data-p=library],.sbb{order:1}#au .ai{width:24px;height:24px}.sb a#au{gap:1px}
@@ -818,12 +818,15 @@ function goals(){return`<h2>Metas de 2026</h2><div class="pn" style="display:fle
 function addG(){const t=+$('#gt').value;if(!(t>0))return toast('Informe uma quantidade maior que zero');st.goals.push({id:'g'+Date.now(),k:$('#gk').value,t,v:0});sv();render();toast('Meta criada')}
 function addV(id,n){st.goals.find(g=>g.id===id).v+=n;sv();render();toast('Progresso atualizado')}
 function delG(id){st.goals=st.goals.filter(g=>g.id!==id);sv();render();toast('Meta removida')}
-/* iPhone: às vezes o Safari monta a página mais larga que a tela e ela fica torta. Se isso acontecer em pé, fixa a largura pela tela do aparelho */
-{const m=document.querySelector('meta[name=viewport]'),base=m.content,fit=()=>{const w=screen.width,up=matchMedia('(orientation:portrait)').matches;if(!up||w>800){if(m.content!==base)m.content=base;return}
-if(document.documentElement.clientWidth>w+1)m.content=base.replace('width=device-width','width='+w)},go=()=>{fit();setTimeout(fit,400)};
-if(matchMedia('(pointer:coarse)').matches){go();addEventListener('load',go);addEventListener('pageshow',go);addEventListener('hashchange',go);addEventListener('orientationchange',()=>{m.content=base;go()})}}
+/* iPhone: a aba pode guardar um zoom pequeno, até depois de recarregar, e a página fica torta. Enquanto houver zoom, tenta voltar ao tamanho normal e libera a pinça para a pessoa desfazer */
+let ZM=false;
+{const v=window.visualViewport,m=document.querySelector('meta[name=viewport]'),base=m.content;let n=0,t=0,dedos=0;
+const olha=()=>{const z=!!v&&innerWidth<=1000&&matchMedia('(pointer:coarse)').matches&&v.scale>1.005;if(z!==ZM){ZM=z;document.documentElement.classList.toggle('zm',z)}if(!z){n=0;return}
+clearTimeout(t);if(n<3)t=setTimeout(()=>{if(dedos||!ZM)return;n++;m.content='width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover';setTimeout(()=>{m.content=base;setTimeout(olha,300)},60)},250)};
+if(v){v.addEventListener('resize',olha);for(const e of['load','pageshow','hashchange'])addEventListener(e,()=>{n=0;olha()});
+for(const e of['touchstart','touchend','touchcancel'])document.addEventListener(e,x=>{dedos=x.touches.length;if(!dedos)olha()},{passive:true});olha()}}
 /* celular: a página só sobe e desce; para o lado, só os carrosséis. Reforça o touch-action, que o Safari do iPhone nem sempre respeita */
-{let x=0,y=0,ax='',car=null;const on=()=>innerWidth<=800,side=e=>{for(let q=e;q&&q!==document.body;q=q.parentElement)if(q.scrollWidth>q.clientWidth+1&&/auto|scroll/.test(getComputedStyle(q).overflowX))return q;return null};
+{let x=0,y=0,ax='',car=null;const on=()=>!ZM&&innerWidth<=800,side=e=>{for(let q=e;q&&q!==document.body;q=q.parentElement)if(q.scrollWidth>q.clientWidth+1&&/auto|scroll/.test(getComputedStyle(q).overflowX))return q;return null};
 document.addEventListener('gesturestart',e=>{if(on())e.preventDefault()},{passive:false});
 document.addEventListener('touchstart',e=>{const t=e.touches[0];x=t.clientX;y=t.clientY;ax='';car=side(e.target)},{passive:true});
 document.addEventListener('touchmove',e=>{if(!on()||!e.cancelable)return;if(e.touches.length>1)return e.preventDefault();if(e.target.closest&&e.target.closest('input[type=range]'))return;const t=e.touches[0],dx=Math.abs(t.clientX-x),dy=Math.abs(t.clientY-y);if(!ax&&dx+dy>3)ax=dx>dy?'x':'y';if(ax==='x'&&!car)e.preventDefault()},{passive:false})}
