@@ -69,3 +69,20 @@ export function resetMail(username, link) {
 export function verifyMail(username, link) {
   return { subject: 'Confirme seu e-mail no Faves', ...layout('Confirme seu e-mail', `Olá, @${username}! Confirme que este e-mail é seu. Contas verificadas são mais seguras e podem recuperar a senha se você esquecer.`, 'Confirmar e-mail', link, 'O link vale por 24 horas. Se você não criou uma conta no Faves, ignore este e-mail.') };
 }
+export function supportMail(question, reply) {
+  const p = t => esc(t).replace(/\n/g, '<br>');
+  const end = 'Este e-mail é automático e não recebe respostas. Para continuar a conversa, envie outra mensagem pela página Suporte do Faves. Nunca pedimos sua senha.';
+  return {
+    subject: 'Resposta do suporte do Faves',
+    html: `<!doctype html><html lang="pt-BR"><body style="margin:0;background:#f5f3fb;font-family:Arial,Helvetica,sans-serif;color:#1f1d2b">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fff;border-radius:16px;padding:32px">
+<tr><td style="font-size:26px;font-weight:800;letter-spacing:-.5px">faves<span style="color:#8b5cf6">.</span></td></tr>
+<tr><td style="padding-top:18px;font-size:20px;font-weight:700">Resposta do suporte</td></tr>
+<tr><td style="padding-top:10px;font-size:15px;line-height:1.5">${p(reply)}</td></tr>
+<tr><td style="padding-top:24px;font-size:13px;line-height:1.5;color:#6b6880"><b>Sua mensagem</b><br>${p(question)}</td></tr>
+<tr><td style="padding-top:18px;font-size:12px;line-height:1.5;color:#8a879c">${end}</td></tr>
+</table></td></tr></table></body></html>`,
+    text: `Resposta do suporte\n\n${reply}\n\nSua mensagem:\n${question}\n\n${end}`,
+  };
+}
