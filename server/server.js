@@ -725,6 +725,9 @@ const avTag = av => crypto.createHash('sha1').update(av).digest('base64url').sli
 const PEOPLE_MAX = 40;
 /* nota de 0 a 5, de meia em meia estrela */
 const nota = v => Math.max(0, Math.min(5, Math.round((Number(v) || 0) * 2) / 2));
+/* nota ou registro sem resenha também abre e recebe comentários: a chave é n_<obra> */
+const NOTA_KEY = /^n_(\w{1,38})$/;
+const notaKey = (id, l) => (l && (nota(l.r) || l.s === 'done') && NOTA_KEY.test('n_' + id) ? 'n_' + id : '');
 export function buildFeed(rows, hidden = new Set()) {
   const ev = [], users = {}, cat = {}, likes = {}, people = [];
   for (const row of rows) {
@@ -755,11 +758,11 @@ export function buildFeed(rows, hidden = new Set()) {
       if (!t) continue;
       if (t === 'log') logged.add(a.id);
       const l = obj(lib[a.id]) || {};
-      mine.push({ t, id: a.id, ts: a.ts, r: t === 'log' ? nota(a.r || l.r) : 0, d: t === 'log' && DAY_RE.test(str(l.d)) ? l.d : '' });
+      mine.push({ t, id: a.id, ts: a.ts, r: t === 'log' ? nota(a.r || l.r) : 0, d: t === 'log' && DAY_RE.test(str(l.d)) ? l.d : '', ...(t === 'log' ? { k: notaKey(a.id, l) } : {}) });
     }
     for (const [id, l] of Object.entries(lib)) {
       if (!okId(id) || !obj(l) || l.s !== 'done' || !DAY_RE.test(str(l.d)) || logged.has(id) || revDays.has(id + '|' + l.d)) continue;
-      mine.push({ t: 'log', id, ts: Date.parse(l.d + 'T12:00:00Z'), r: nota(l.r), d: l.d });
+      mine.push({ t: 'log', id, ts: Date.parse(l.d + 'T12:00:00Z'), r: nota(l.r), d: l.d, k: notaKey(id, l) });
     }
     const pf = obj(d.pf) || {}, av = str(pf.av);
     users[h] = { n: row.display_name || row.username, h: row.username, av: AVATAR_RE.test(av) ? avTag(av) : GIF_RE.test(av) ? av : '' };
@@ -785,17 +788,27 @@ routes['GET /api/feed'] = async (req) => {
   if (limited('feed:' + ip(req), 60, 6e4)) throw new HttpError(429, 'Muitas consultas. Aguarde um pouco.');
   const f = await getFeed(), cc = {};
   for (const x of await db.commentCounts()) cc[x.review_user + ':' + x.review_key] = Number(x.n);
-  return [200, { ...f, events: f.events.map(e => (e.t === 'review' ? { ...e, c: cc[e.u + ':' + e.k] || 0 } : e)) }];
+  return [200, { ...f, events: f.events.map(e => (e.k ? { ...e, c: cc[e.u + ':' + e.k] || 0 } : e)) }];
 };
 
 // ---------- uma avaliação aberta, com comentários ----------
 const avOf = data => { let av = ''; try { av = str((obj(obj(JSON.parse(data)) && JSON.parse(data).pf) || {}).av); } catch { av = ''; } return AVATAR_RE.test(av) ? avTag(av) : GIF_RE.test(av) ? av : ''; };
 async function findReview(handle, key) {
   const u = await db.userByHandle(cleanHandle(handle));
-  if (!u || !/^me\d{6,14}$|^me-?\d{1,12}$/.test(str(key))) return null;
+  const nk = NOTA_KEY.exec(str(key));
+  if (!u || !(nk || /^me\d{6,14}$|^me-?\d{1,12}$/.test(str(key)))) return null;
   const s = await db.getState(u.id);
   let d = null; try { d = obj(JSON.parse(s.data)); } catch { d = null; }
   if (!d) return null;
+  if (nk) {
+    const id = nk[1], lib = obj(d.lib) || {}, l = Object.hasOwn(lib, id) ? obj(lib[id]) : null;
+    if (!notaKey(id, l)) return null;
+    const c = (Array.isArray(d.cat) ? d.cat : []).find(x => obj(x) && x.id === id);
+    const a = (Array.isArray(d.act) ? d.act : []).find(x => obj(x) && x.u === 'me' && x.id === id && !x.x && typeof x.ts === 'number' && (LOG_VERBS.has(x.t) || x.t === 'avaliou'));
+    const day = DAY_RE.test(str(l.d)) ? l.d : '';
+    return { u, review: { id, x: '', r: nota(l.r), d: day, e: 0, ts: a ? a.ts : day ? Date.parse(day + 'T12:00:00Z') : 0, f: l.f ? 1 : 0 },
+      cat: c ? { id: c.id, t: c.t, y: c.y, p: c.p, h: c.h, b: c.b, g: c.g } : null, av: avOf(s.data) };
+  }
   for (const [id, list] of Object.entries(obj(d.rev) || {})) {
     if (!Array.isArray(list)) continue;
     const r = list.find(x => obj(x) && x.u === 'me' && x.k === key && str(x.t).trim());
