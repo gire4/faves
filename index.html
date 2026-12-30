@@ -794,7 +794,7 @@ ${cur?`<p style="margin-bottom:12px"><button class="btn" onclick="F.col='';rende
 ${show?filt+items:''}`}
 Object.values(SH).flat().forEach(x=>x[2]=0);
 /* molduras elaboradas: aparecem na loja como "em breve". Vão ser trocadas por brilhinhos, ganhos nas missões da comunidade */
-const SOON=['pf18','pf19','pf20','pf21','pf22','pf23','fr10','fr11','fr12','fr13','fr14','fr15','fr16'],soon=id=>SOON.includes(id)&&!st.own.includes(id),soonT=()=>toast('Em breve! Você vai poder trocar brilhinhos por esta moldura.');
+const SOON=['pf18','pf19','pf20','pf21','pf22','pf23','fr11','fr12','fr13','fr14','fr15','fr16'],soon=id=>SOON.includes(id)&&!st.own.includes(id),soonT=()=>toast('Em breve! Você vai poder trocar brilhinhos por esta moldura.');
 const hx=h=>{h=h.replace('#','');if(h.length===3)h=[...h].map(c=>c+c).join('');return[0,2,4].map(i=>parseInt(h.substr(i,2),16))};
 const lm=h=>{const[r,g,b]=hx(h).map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*r+.7152*g+.0722*b};
 function thm(o){if(!o)return'';const g=o.m==='grad',c2=o.c2||o.c1,bg=g?`linear-gradient(135deg,${o.c1},${c2})`:o.c1,L=g?(lm(o.c1)+lm(c2))/2:lm(o.c1),d=L<.2,tx=d?'#f4f2ec':'#15130e',ix=d?'#15130e':'#f4f2ec',ov=d?'255,255,255':'0,0,0';return`<style>main{--bg:${o.c1};--tx:${tx};--mu:${tx}b0;--ac:${tx};--pn:rgba(${ov},.09);--p2:rgba(${ov},.16);--ln:rgba(${ov},.26);background:${bg};background-attachment:fixed;color:var(--tx);min-height:100vh}.top{background:transparent!important;backdrop-filter:blur(10px)}main #sr{background:${o.c1}}main .btn{color:var(--tx)}main .btn.ac,main .av{color:${ix}}main select option{background:#fff;color:#15130e}main .bn{box-shadow:inset 0 0 0 600px rgba(${ov},.1)}</style>`}
