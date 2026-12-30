@@ -2,13 +2,20 @@
 
 Biblioteca pessoal e rede social de cultura e entretenimento: filmes, séries, animes, mangás, livros, jogos, quadrinhos e música.
 
-Versão atual: protótipo navegável em um único arquivo (`index.html`), com dados de exemplo, e um servidor de contas (`server/`) para cadastro, login e para salvar a estante de cada pessoa.
+O site é um arquivo só (`index.html`), sem etapa de build. O servidor (`server/`) cuida das contas, guarda a estante de cada pessoa e consulta os catálogos.
 
-## Como ver
-Abra o link do GitHub Pages deste repositório (Settings > Pages).
+- No ar: https://gire4.github.io/faves/ (site) e https://faves-mldk.onrender.com/ (site e servidor)
+
+## Onde fica cada coisa
+- `index.html`: o site inteiro (estilos, telas e lógica)
+- `icones/`, `manifest.json`: símbolo do Faves e ícones do app
+- `vendor/qrcode.js`: gera o QR Code do Pix
+- `filmes.json`, `tmdb.json`: catálogo de filmes e séries em destaque
+- `scripts/`: atualização diária do `tmdb.json`
+- `server/`: servidor (`server.js`), banco (`store.js`), triagem de textos (`automod.js`), e-mails (`mail.js`) e uma fonte por arquivo (`tmdb.js`, `games.js`, `books.js`, `music.js`, `gifs.js`, `covers.js`, `pt.js`)
 
 ## Como atualizar
-Substitua o `index.html` e faça commit. O site se atualiza em cerca de 1 minuto.
+Tudo o que entra na branch `main` vai ao ar sozinho: o GitHub Pages publica o site em cerca de 1 minuto, e o Render reinicia o servidor em alguns minutos.
 
 ## Filmes
 A página **Filmes** junta três fontes:
@@ -43,7 +50,9 @@ O que ele faz:
 - A estante, o perfil e a biografia ficam no servidor, então dá para entrar de qualquer aparelho. O site salva no navegador na hora e envia ao servidor logo depois.
 - Redes sociais e um link na bio (Instagram, X, TikTok, YouTube, Twitch e Letterboxd). A pessoa digita o usuário ou cola o link do perfil, sem login na outra rede. O link livre só aceita endereços `http` e `https`. Ícones do [Simple Icons](https://simpleicons.org/) (CC0).
 - Troca de senha (os outros aparelhos saem da conta).
+- Dois aparelhos na mesma conta: se os dois mudarem a estante, o site junta as duas versões em vez de uma apagar a outra.
 - Limite de tentativas de login e de cadastro.
+- Moderação: `MOD_OWNER` define quem é dona do site; ela adiciona moderadores e escolhe as permissões de cada um.
 - Sugestões para o site (`#sugestoes`): quem tem conta envia, e toda a equipe de moderação lê na aba **Sugestões** da Moderação. Cada sugestão é apagada sozinha 15 dias depois do envio (`SUG_DAYS` em `server/server.js`).
 - Serve também o próprio site (`index.html`, `filmes.json`, `tmdb.json`).
 
@@ -64,12 +73,8 @@ Testes: `cd server && npm test`. Para testar também com Postgres, passe um banc
 
 No plano grátis o Render "dorme" após uns 15 minutos sem uso. A primeira visita depois disso pode levar até 1 minuto, e o site avisa isso na tela de login.
 
+Chaves dos catálogos e serviços (todas opcionais, preenchidas no painel do Render): `TMDB_TOKEN`, `IGDB_CLIENT_ID` e `IGDB_CLIENT_SECRET` (ou `RAWG_KEY`), `SPOTIFY_CLIENT_ID` e `SPOTIFY_CLIENT_SECRET`, `GEMINI_API_KEY`, `GOOGLE_CLIENT_ID`, `BREVO_API_KEY` e `MAIL_FROM`, `PIX_KEY`, `PIX_NAME` e `PIX_CITY`. O começo de `server/server.js` explica cada uma.
+
 Outras variáveis: `PORT` (porta, padrão 3000), `DB_PATH` (arquivo SQLite quando não há `DATABASE_URL`) e `TRUST_PROXY=1` (atrás do proxy da hospedagem). O `Dockerfile` da raiz serve para outras hospedagens.
 
 Contas criadas na versão antiga (que ficavam só no navegador) não passam para o servidor: é preciso criar a conta de novo.
-
-## Próximos passos
-- Migrar para React, TypeScript e Tailwind
-- Integrar RAWG, Google Books e AniList (TMDB já integrado nos filmes)
-- Recuperar senha por e-mail
-- Perfis públicos de outras pessoas vindos do servidor
