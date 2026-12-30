@@ -250,6 +250,8 @@ select,input:not(.top input),textarea{background:var(--pn);border:1px solid var(
 .thb:hover{background:var(--pn);color:var(--tx)}
 .thb svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .sb .sbm~a#au{margin-top:0}
+/* no celular a página fica presa na largura da tela: sem zoom de toque (o iPhone deixava a página solta para os lados), e campos com 16px para o Safari não dar zoom sozinho ao digitar */
+@media(max-width:800px){html{overflow-x:hidden;overscroll-behavior-x:none;touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}body{overflow-x:clip}input:not([type=checkbox],[type=radio],[type=range],[type=color]),select,textarea{font-size:16px!important}}
 /* no celular a barra mostra os principais, com a conta no centro, e o resto abre no botão Mais */
 .sbm{display:contents}.sbb,.sb a>svg{display:none}
 @media(max-width:800px){.sb{gap:2px;align-items:stretch}.sb>a,.sbb{flex:1 1 0!important;min-width:0;display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:50px;padding:5px 2px!important;font-size:11px;line-height:1.2;border-radius:10px}.sb>a>svg,.sbb svg{display:block;width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.sb a.on,.sbb.on{box-shadow:none;background:var(--p2);color:var(--ac)}.sbb{border:0;background:none;color:var(--mu);font-weight:500;cursor:pointer}#au span{max-width:100%}.sb>[data-p=library],.sbb{order:1}#au .ai{width:24px;height:24px}.sb a#au{gap:1px}
