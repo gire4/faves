@@ -377,7 +377,7 @@ const $=s=>document.querySelector(s),E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'
 const C={filme:'Filmes',serie:'Séries',anime:'Animes',manga:'Mangás',livro:'Livros',jogo:'Jogos',hq:'Quadrinhos',musica:'Música'};
 const S={want:'Quero consumir',doing:'Consumindo',done:'Concluído',drop:'Abandonado',pause:'Pausado'};
 /* GIFs por link: só de serviços de GIF conhecidos, para um perfil não carregar imagens de qualquer site */
-const GIFH=/^https:\/\/(media\d?\.giphy\.com|i\.giphy\.com|media\.tenor\.com|c\.tenor\.com)\/[A-Za-z0-9._~\/%+=&?-]+$/i;
+const GIFH=/^https:\/\/(media\d?\.giphy\.com|i\.giphy\.com|media\d?\.tenor\.com|c\.tenor\.com)\/[A-Za-z0-9._~\/%+=&?-]+$/i;
 /* Rótulos de status por categoria: "Quero ver/jogar/ler/ouvir"; em Música, "Escutado" no lugar de Concluído */
 const SG={filme:'ver',serie:'ver',anime:'ver',jogo:'jogar',livro:'ler',manga:'ler',hq:'ler',musica:'ouvir'};
 const SL=(c,s)=>s==='want'?'Quero '+(SG[c]||'ver'):c==='musica'&&s==='done'?'Escutado':S[s];
@@ -1253,12 +1253,16 @@ function imgSet(k,d){if(k==='pc'){st.pf.pc.img=d.t?d:{t:'up',d}}else st.pf[k]=d;
 function imgRm(k){if(k==='pc')st.pf.pc.img=null;else st.pf[k]=null;sv();render();mClose('ip');toast('Imagem removida. Salve para confirmar')}
 
 /* GIF da web: cola o link (Giphy, Tenor…). Guardamos só o link, então não ocupa espaço no banco. */
-function gifUrl(k){mSwap('ip','gf');mOpen('gf','Escolher GIF',`<div class="gfu"><label for="gf-u" class="mu" style="font-size:13px">Link do GIF. No Giphy ou Tenor, abra o GIF, toque com o botão direito na imagem e copie o endereço dela.</label><input id="gf-u" type="url" inputmode="url" placeholder="https://media.giphy.com/media/…/giphy.gif" oninput="gifPrev()"><div class="gfp" id="gf-p">A prévia aparece aqui</div><p class="merr" id="gf-e" role="alert"></p></div>`,
+function gifUrl(k){mSwap('ip','gf');mOpen('gf','Escolher GIF',`<div class="gfu"><label for="gf-u" class="mu" style="font-size:13px">Abra o GIF no Tenor ou no Giphy, copie o link da página e cole aqui.</label><input id="gf-u" type="url" inputmode="url" placeholder="https://tenor.com/view/…" oninput="gifPrev()"><div class="gfp" id="gf-p">A prévia aparece aqui</div><p class="merr" id="gf-e" role="alert"></p></div>`,
  `<button class="btn" onclick="mSwap('gf','ip');imgPick('${k}')">Voltar</button><button class="btn ac" id="gf-ok" disabled onclick="gifOk('${k}')">Usar GIF</button>`,'md')}
-let GFT=0;function gifPrev(){clearTimeout(GFT);const u=$('#gf-u').value.trim(),p=$('#gf-p'),e=$('#gf-e'),ok=$('#gf-ok');ok.disabled=true;e.textContent='';if(!u){p.textContent='A prévia aparece aqui';return}
- if(!okUrl(u)){e.textContent='Use o link da imagem de um GIF do Giphy ou do Tenor (começa com https://media.giphy.com, i.giphy.com ou media.tenor.com).';return}p.textContent='Carregando…';
- GFT=setTimeout(()=>{const im=new Image();im.onload=()=>{if($('#gf-u').value.trim()!==u)return;p.innerHTML='';p.appendChild(im);ok.disabled=false};im.onerror=()=>{if($('#gf-u').value.trim()!==u)return;p.textContent='Prévia indisponível';e.textContent='Não conseguimos abrir esse link como imagem. Confira se é o endereço da imagem (termina em .gif) e não o da página.'};im.alt='Prévia do GIF';im.src=u},350)}
-function gifOk(k){const u=$('#gf-u').value.trim();if(!okUrl(u))return;imgSet(k,u);mClose('gf');toast('GIF aplicado. Salve para confirmar')}
+/* o link da página do GIF vira o endereço da imagem no servidor (/api/gif); GFU é o endereço que vai para o perfil */
+const GIFP=/^(https?:\/\/)?((www\.)?(tenor|giphy)\.com|gph\.is)\/\S+$/i;
+let GFT=0,GFU='';function gifPrev(){clearTimeout(GFT);GFU='';const u=$('#gf-u').value.trim(),p=$('#gf-p'),e=$('#gf-e'),ok=$('#gf-ok');ok.disabled=true;e.textContent='';if(!u){p.textContent='A prévia aparece aqui';return}
+ if(!okUrl(u)&&!GIFP.test(u)){p.textContent='A prévia aparece aqui';e.textContent='Use o link de um GIF do Tenor (tenor.com) ou do Giphy (giphy.com).';return}p.textContent='Carregando…';
+ const now=()=>{const i=$('#gf-u');return!!i&&i.value.trim()===u&&p.isConnected},bad=t=>{if(!now())return;p.textContent='Prévia indisponível';e.textContent=t};
+ GFT=setTimeout(async()=>{let d=u;if(!okUrl(u)){try{d=(await api('gif?u='+encodeURIComponent(u))).u}catch(x){return bad(x.message)}if(!now())return;if(!okUrl(d))return bad('Não achamos um GIF nesse link.')}
+  const im=new Image();im.onload=()=>{if(!now())return;p.innerHTML='';p.appendChild(im);GFU=d;ok.disabled=false};im.onerror=()=>bad('Não conseguimos abrir esse GIF. Confira o link ou tente outro GIF.');im.alt='Prévia do GIF';im.src=d},350)}
+function gifOk(k){if(!okUrl(GFU))return;imgSet(k,GFU);mClose('gf');toast('GIF aplicado. Salve para confirmar')}
 
 /* capa de obra para o photocard */
 function pcCover(){mSwap('ip','pv');mOpen('pv','Capa de uma obra',`<input class="ein" id="pv-q" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Buscar obra…" style="max-width:none" oninput="pcList()"><div class="cvl" id="pv-l"></div>`,'','lg');pcList()}
