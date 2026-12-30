@@ -326,6 +326,8 @@ async function suggestHandle(email, name) {
 }
 
 function ip(req) {
+  // no Render a Cloudflare informa o IP de verdade aqui; o começo do x-forwarded-for pode ser inventado por quem chama
+  if (TRUST_PROXY && req.headers['cf-connecting-ip']) return String(req.headers['cf-connecting-ip']).trim();
   if (TRUST_PROXY) { const f = req.headers['x-forwarded-for']; if (f) return f.split(',')[0].trim(); }
   return req.socket.remoteAddress || '?';
 }
@@ -522,6 +524,13 @@ const routes = {
     user = g.email ? await db.userByEmail(g.email) : null;
     if (user) {
       if (user.google_sub) throw new HttpError(409, 'Esse e-mail já está ligado a outra conta do Google.');
+      // e-mail nunca confirmado: outra pessoa pode ter criado a conta com ele. A senha antiga e os
+      // aparelhos conectados deixam de valer, e só quem é dono do e-mail continua com acesso.
+      if (!Number(user.email_verified)) {
+        await db.setPass('google$', user.id);
+        await db.delOtherSessions(user.id, '');
+        await db.delTokens(user.id, 'reset');
+      }
       await db.setGoogle(user.id, g.sub);
       await db.setVerified(user.id, 1);
       return loginWith(await db.userById(user.id));
@@ -574,10 +583,22 @@ const routes = {
   'PUT /api/state': async (req, a) => {
     const b = await readJson(req);
     if (!b.data || typeof b.data !== 'object' || Array.isArray(b.data)) throw new HttpError(400, 'Estado inválido.');
-    const now = Date.now();
+    // base: versão que o aparelho tinha. Se outro aparelho salvou depois, devolve a versão nova para o site juntar as duas.
+    const cur = b.base === undefined ? null : await db.stateAt(a.user.id);
+    if (cur && Number(cur.updated_at) > (Number(b.base) || 0)) {
+      const s = await db.getState(a.user.id);
+      return [200, { conflict: true, state: { data: JSON.parse(s.data), updatedAt: s.updated_at } }];
+    }
+    const now = Math.max(Date.now(), cur ? Number(cur.updated_at) + 1 : 0);
     await db.putState(a.user.id, JSON.stringify(b.data), now);
     const held = await screenReviews(a.user, b.data, now);
     return [200, { updatedAt: now, held }];
+  },
+
+  // só a data da última versão salva: o site confere ao voltar para a aba, sem baixar a estante inteira
+  'GET /api/state/version': async (req, a) => {
+    const s = await db.stateAt(a.user.id);
+    return [200, { updatedAt: s ? Number(s.updated_at) : 0 }];
   },
 
   // o @ está livre?
@@ -710,8 +731,11 @@ const routes = {
     const b = await readJson(req);
     if (cleanHandle(b.confirm) !== a.user.username_lc) throw new HttpError(400, 'Digite o seu @ para confirmar.');
     if (hasPassword(a.user) && !(await checkPassword(str(b.password).slice(0, 200), a.user.pass))) throw new HttpError(403, 'A senha está errada.');
+    // o @ volta a ficar livre: sem isto, quem o pegasse herdaria os comentários das avaliações antigas
+    await db.delReviewsOf(a.user.username_lc);
     await db.delUser(a.user.id); // apaga junto as sessões, a estante e os comentários
-    feedCache = null;
+    stateCache.delete(a.user.id);
+    feedChanged();
     return [204];
   },
 };
@@ -724,10 +748,40 @@ const AVATAR_RE = /^data:image\/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=]+)
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOG_VERBS = new Set(['assistiu', 'concluiu']);
 let feedCache = null, feedLikes = {};
+// As estantes podem ter fotos de centenas de KB. Para não baixar todas do banco a cada atualização,
+// guardamos na memória só o que a lista usa e relemos apenas as que mudaram.
+const stateCache = new Map(); // id da conta -> { at, d }
+function slimState(data) {
+  let d; try { d = obj(JSON.parse(data)); } catch { d = null; }
+  if (!d) return {};
+  const cat = (Array.isArray(d.cat) ? d.cat : []).filter(obj).map(({ id, t, y, p, h, b, g }) => ({ id, t, y, p, h, b, g }));
+  return { lib: d.lib, rev: d.rev, act: d.act, lk: d.lk, cat, avp: avPub(str((obj(d.pf) || {}).av)) };
+}
+async function cachedStates(heads) {
+  const old = heads.filter(h => (stateCache.get(h.user_id) || {}).at !== Number(h.updated_at));
+  for (let i = 0; i < old.length; i += 20) {
+    for (const s of await db.statesOf(old.slice(i, i + 20).map(h => h.user_id))) stateCache.set(Number(s.user_id), { at: Number(s.updated_at), d: slimState(s.data) });
+  }
+  return id => (stateCache.get(id) || {}).d || {};
+}
+let feedBusy = null, feedGen = 0;
 async function getFeed() {
-  if (!feedCache || feedCache.at + FEED_TTL < Date.now()) feedCache = buildFeed(await db.recentStates(FEED_USERS), await hiddenSet());
+  while (!feedCache || feedCache.at + FEED_TTL < Date.now()) {
+    // várias visitas ao mesmo tempo esperam a mesma atualização
+    feedBusy = feedBusy || (async () => {
+      const gen = feedGen, heads = await db.recentHeads(FEED_USERS), of = await cachedStates(heads);
+      const f = buildFeed(heads.map(h => ({ ...h, d: of(h.user_id) })), await hiddenSet());
+      const ids = new Set(heads.map(h => h.user_id));
+      if (stateCache.size > FEED_USERS * 3) for (const id of stateCache.keys()) if (!ids.has(id)) stateCache.delete(id);
+      if (gen === feedGen) feedCache = f;
+      return f;
+    })().finally(() => { feedBusy = null; });
+    const f = await feedBusy;
+    if (!feedCache) return f;
+  }
   return feedCache;
 }
+function feedChanged() { feedCache = null; feedGen++; }
 const avTag = av => crypto.createHash('sha1').update(av).digest('base64url').slice(0, 10);
 // o recorte de um GIF fica no fim do endereço (#c=esquerda-topo-largura-altura); o site aplica na hora de mostrar
 const avCut = av => { const i = av.lastIndexOf('#c='); return i < 0 ? [av, ''] : [av.slice(0, i), /^#c=\d{1,5}(-\d{1,5}){3}$/.test(av.slice(i)) ? av.slice(i) : '']; };
@@ -742,7 +796,7 @@ const actKey = (p, id, l) => (l && (p === 'f' ? l.f : nota(l.r) || l.s === 'done
 export function buildFeed(rows, hidden = new Set()) {
   const ev = [], users = {}, cat = {}, likes = {}, people = [];
   for (const row of rows) {
-    let d; try { d = obj(JSON.parse(row.data)); } catch { d = null; }
+    let d = row.d; if (!d) try { d = obj(JSON.parse(row.data)); } catch { d = null; }
     if (!d) continue;
     const h = String(row.username).toLowerCase();
     const lk = obj(d.lk) || {};
@@ -776,7 +830,7 @@ export function buildFeed(rows, hidden = new Set()) {
       mine.push({ t: 'log', id, ts: Date.parse(l.d + 'T12:00:00Z'), r: nota(l.r), d: l.d, k: actKey('n', id, l) });
     }
     const pf = obj(d.pf) || {}, av = str(pf.av);
-    users[h] = { n: row.display_name || row.username, h: row.username, av: avPub(av) };
+    users[h] = { n: row.display_name || row.username, h: row.username, av: d.avp === undefined ? avPub(av) : d.avp };
     people.push({ u: h, a: mine.length, o: Object.keys(lib).length });
     if (!mine.length) continue;
     mine.sort((a, b) => b.ts - a.ts);
@@ -832,7 +886,7 @@ async function findReview(handle, key) {
   }
   return null;
 }
-const pubComment = c => ({ id: c.id, u: c.username, n: c.display_name || c.username, av: avOf(c.data || ''), x: c.body, ts: Number(c.created_at), ...(c.status && c.status !== 'ok' ? { held: 1 } : {}) });
+const pubComment = c => ({ id: c.id, u: c.username, n: c.display_name || c.username, av: c.av === undefined ? avOf(c.data || '') : c.av, x: c.body, ts: Number(c.created_at), ...(c.status && c.status !== 'ok' ? { held: 1 } : {}) });
 routes['GET /api/review'] = async (req, a, url) => {
   if (limited('review:' + ip(req), 120, 6e4)) throw new HttpError(429, 'Muitas consultas. Aguarde um pouco.');
   const h = cleanHandle(url.searchParams.get('u')), k = str(url.searchParams.get('k')).slice(0, 40);
@@ -844,7 +898,10 @@ routes['GET /api/review'] = async (req, a, url) => {
   await getFeed();
   const lk = feedLikes['@' + f.u.username_lc + ':' + k] || 0;
   const vid = viewer ? viewer.user.id : 0;
-  const comments = (await db.comments(f.u.username_lc, k)).filter(c => c.status === 'ok' || Number(c.author_id) === vid || isMod).map(pubComment);
+  const rows = (await db.comments(f.u.username_lc, k)).filter(c => c.status === 'ok' || Number(c.author_id) === vid || isMod);
+  const authors = new Map(rows.filter(c => c.updated_at).map(c => [Number(c.author_id), { user_id: Number(c.author_id), updated_at: c.updated_at }]));
+  const of = await cachedStates([...authors.values()]);
+  const comments = rows.map(c => pubComment({ ...c, av: (authors.has(Number(c.author_id)) && of(Number(c.author_id)).avp) || '' }));
   return [200, { review: { ...f.review, k, u: f.u.username, n: f.u.display_name || f.u.username, av: f.av, likes: lk, held: fl && fl.status !== 'ok' ? fl.status : '' }, cat: f.cat, comments }];
 };
 routes['POST /api/comments'] = async (req, a) => {
@@ -1072,6 +1129,8 @@ async function screenReviews(u, data, now) {
       const h = revHash(t), f = flags.get(k);
       if (f && f.hash === h) continue;
       const sc = screen(t);
+      // a moderação ocultou e a pessoa mudou o texto: volta para a fila em vez de reaparecer sozinha
+      if (f && f.status === 'removed' && sc.action === 'ok') { sc.action = 'review'; sc.reasons.push('editada depois de ser ocultada'); }
       if (sc.action === 'ok') { if (f) { await db.delFlag(ulc, k); changed = true; } continue; }
       await db.putFlag(ulc, k, h, 'held', sc.reasons.join(', '), t.slice(0, 600), str(id).slice(0, 80), now);
       await notify(u.id, 'mod', { what: 'review_held', ru: ulc, rk: k, x: excerpt(t), why: sc.reasons.join(', ') });
@@ -1079,7 +1138,7 @@ async function screenReviews(u, data, now) {
     }
   }
   for (const k of flags.keys()) if (!seen.has(k)) { await db.delFlag(ulc, k); changed = true; }
-  if (changed) feedCache = null;
+  if (changed) feedChanged();
   return [...flags.entries()].filter(([k, f]) => seen.has(k) && f.status !== 'ok').map(([k, f]) => ({ k, s: f.status }));
 }
 routes['GET /api/mod/queue'] = async (req, a) => {
@@ -1106,10 +1165,10 @@ routes['POST /api/mod/queue'] = async (req, a) => {
     const owner = await db.userByHandle(f.review_user);
     await notify(owner && owner.id, 'mod', { what: act === 'approve' ? 'review_ok' : 'review_removed', ru: f.review_user, rk: f.review_key, x: excerpt(f.excerpt) });
   } else throw new HttpError(400, 'Tipo inválido.');
-  feedCache = null;
+  feedChanged();
   return [200, { ok: true }];
 };
-export function _clearFeedCache() { feedCache = null; }
+export function _clearFeedCache() { feedChanged(); }
 // foto de perfil como imagem (a lista de atividade não carrega as fotos em base64)
 async function serveAvatar(req, res, url) {
   if (limited('avatar:' + ip(req), 600, 6e4)) return send(res, 429, { error: 'Muitas consultas.' });
@@ -1137,7 +1196,11 @@ function serveStatic(req, res, pathname) {
   if (!file.startsWith(STATIC_DIR + path.sep) || !TYPES[path.extname(file)]) return send(res, 404, { error: 'Não encontrado.' });
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) return send(res, 404, { error: 'Não encontrado.' });
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Content-Length': st.size, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' });
+    // ETag: quem já tem a versão atual recebe só um aviso, sem baixar o arquivo de novo
+    const tag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+    const head = { ETag: tag, 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Cache-Control': 'no-cache' };
+    if (String(req.headers['if-none-match'] || '').split(',').some(x => x.trim() === tag)) { res.writeHead(304, head); return res.end(); }
+    res.writeHead(200, { ...head, 'Content-Type': TYPES[path.extname(file)], 'Content-Length': st.size });
     if (req.method === 'HEAD') return res.end();
     fs.createReadStream(file).pipe(res);
   });
@@ -1145,7 +1208,8 @@ function serveStatic(req, res, pathname) {
 
 // ---------- servidor ----------
 export const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x'), { pathname } = url;
+  let url; try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { error: 'Endereço inválido.' }); }
+  const { pathname } = url;
   if (!pathname.startsWith('/api/')) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Método não permitido.' });
     return serveStatic(req, res, pathname);
