@@ -155,3 +155,15 @@ test('nota sem resenha também abre e recebe comentários', async () => {
   const nt = await call('GET', '/api/notifications', null, dono);
   assert.deepEqual(nt.body.items.map(x => x.data.rk).sort(), ['f_hp', 'n_dune']);
 });
+
+test('recorte do GIF vai junto com a foto, e recorte inválido é ignorado', async () => {
+  const t = (await call('POST', '/api/signup', { username: 'gifs', email: 'gifs@ex.com', password: '12345678' })).body.token;
+  const avatar = async av => { await call('PUT', '/api/state', { data: { lib: { a: { s: 'done', r: 4, d: '2026-12-01' } }, pf: { av } } }, t); _clearFeedCache(); return (await call('GET', '/api/feed')).body.users.gifs.av; };
+  const link = 'https://media1.tenor.com/m/abc/x.gif', gif = 'data:image/gif;base64,' + Buffer.from('gif-bytes').toString('base64');
+  assert.equal(await avatar(link + '#c=2500-0-5000-10000'), link + '#c=2500-0-5000-10000');
+  assert.equal(await avatar(link + '#c=1);x'), link);
+  assert.match(await avatar(gif + '#c=0-10-5000-10000'), /^[A-Za-z0-9_-]{10}#c=0-10-5000-10000$/);
+  const r = await call('GET', '/api/avatar?u=gifs');
+  assert.equal(r.headers.get('content-type'), 'image/gif');
+  assert.equal(r.buf.toString(), 'gif-bytes');
+});
